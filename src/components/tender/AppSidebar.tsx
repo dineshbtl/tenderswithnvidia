@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Globe, Settings, FileText, Shield } from 'lucide-react';
+import { LayoutDashboard, Globe, Settings, Shield, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const links = [
@@ -10,38 +10,41 @@ const links = [
 
 export function AppSidebar() {
   return (
-    <aside className="hidden w-64 flex-shrink-0 bg-gradient-navy lg:flex lg:flex-col">
-      <div className="flex h-16 items-center gap-3 px-6 border-b border-sidebar-border">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-gold">
-          <Shield className="h-5 w-5 text-navy" />
+    <aside className="hidden w-[270px] flex-shrink-0 bg-gradient-navy lg:flex lg:flex-col">
+      <div className="flex h-[72px] items-center gap-3 px-6 border-b border-sidebar-border">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-gold shadow-glow-gold">
+          <Shield className="h-5 w-5 text-accent-foreground" />
         </div>
         <div>
-          <h1 className="text-sm font-bold text-sidebar-foreground">BTL Tenders</h1>
-          <p className="text-[10px] font-mono text-sidebar-foreground/60 uppercase tracking-widest">Aggregator</p>
+          <h1 className="font-display text-sm font-bold text-sidebar-foreground tracking-wide">BTL Tenders</h1>
+          <p className="text-[10px] font-mono text-sidebar-foreground/50 uppercase tracking-[0.2em]">Aggregator</p>
         </div>
       </div>
-      <nav className="flex-1 space-y-1 px-3 py-4">
+      <nav className="flex-1 space-y-1 px-3 py-5">
         {links.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
             end={to === '/'}
             className={({ isActive }) => cn(
-              'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+              'flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-all duration-200',
               isActive
-                ? 'bg-sidebar-accent text-sidebar-primary'
-                : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                ? 'bg-sidebar-accent text-sidebar-primary shadow-sm'
+                : 'text-sidebar-foreground/60 hover:bg-sidebar-accent/40 hover:text-sidebar-foreground'
             )}
           >
-            <Icon className="h-4 w-4" />
+            <Icon className="h-[18px] w-[18px]" />
             {label}
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-sidebar-border px-4 py-4">
-        <div className="flex items-center gap-2">
-          <div className="h-2 w-2 rounded-full bg-success animate-pulse" />
-          <span className="text-xs text-sidebar-foreground/60 font-mono">30 sources active</span>
+      <div className="border-t border-sidebar-border px-5 py-5">
+        <div className="flex items-center gap-2.5 rounded-xl bg-sidebar-accent/60 px-4 py-3">
+          <Zap className="h-4 w-4 text-accent" />
+          <div>
+            <p className="text-xs font-semibold text-sidebar-foreground/80">30 Sources Live</p>
+            <p className="text-[10px] font-mono text-sidebar-foreground/40">Last sync 2m ago</p>
+          </div>
         </div>
       </div>
     </aside>

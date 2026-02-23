@@ -4,6 +4,7 @@ import { MOCK_TENDERS, type Tender, type TenderStatus } from '@/data/mockTenders
 import { StatCard } from '@/components/tender/StatCard';
 import { SearchFilters } from '@/components/tender/SearchFilters';
 import { TenderTable } from '@/components/tender/TenderTable';
+import { AlertsBanner } from '@/components/tender/AlertsBanner';
 
 export default function Dashboard() {
   const [tenders, setTenders] = useState<Tender[]>(MOCK_TENDERS);
@@ -49,22 +50,25 @@ export default function Dashboard() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between animate-fade-in">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Tender Dashboard</h1>
-          <p className="text-sm text-muted-foreground">
-            Aggregated from <span className="font-mono font-semibold text-accent">30+</span> government & private portals
+          <h1 className="font-display text-2xl lg:text-3xl font-bold text-gradient-navy">Tender Dashboard</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Aggregated from <span className="font-mono font-bold text-gradient-gold">30+</span> government & private portals
           </p>
         </div>
         <button
           onClick={handleScrape}
           disabled={scraping}
-          className="inline-flex items-center gap-2 rounded-lg bg-gradient-gold px-4 py-2.5 text-sm font-semibold text-accent-foreground shadow-sm transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60"
+          className="inline-flex items-center gap-2.5 rounded-xl bg-gradient-gold px-5 py-3 text-sm font-bold text-accent-foreground shadow-glow-gold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60 disabled:hover:scale-100"
         >
           <RefreshCw className={`h-4 w-4 ${scraping ? 'animate-spin' : ''}`} />
           {scraping ? 'Scraping...' : 'Run Scrapers'}
         </button>
       </div>
+
+      {/* Alerts */}
+      <AlertsBanner tenders={tenders} />
 
       {/* Stats */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -86,7 +90,7 @@ export default function Dashboard() {
 
       {/* Results count */}
       <p className="text-xs font-mono text-muted-foreground">
-        Showing <span className="font-semibold text-foreground">{filtered.length}</span> of {tenders.length} tenders
+        Showing <span className="font-bold text-foreground">{filtered.length}</span> of {tenders.length} tenders
       </p>
 
       {/* Table */}
