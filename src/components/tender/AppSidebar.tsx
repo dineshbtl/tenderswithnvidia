@@ -1,11 +1,14 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Globe, Settings, Shield, Zap } from 'lucide-react';
+import { LayoutDashboard, Globe, Settings, Shield, Zap, FileSliders, Building2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const links = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/sources', icon: Globe, label: 'Sources' },
   { to: '/keywords', icon: Settings, label: 'Keywords' },
+  { to: '/tenders', icon: FileSliders, label: 'Tenders' },
+  { to: '/create', icon: Settings, label: 'Create Tender' },
+  { to: '/company', icon: Building2, label: 'Company Profile' },
 ];
 
 export function AppSidebar() {

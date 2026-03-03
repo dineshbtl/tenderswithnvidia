@@ -9,6 +9,10 @@ import Sources from "./pages/Sources";
 import Keywords from "./pages/Keywords";
 import TenderDetail from "./pages/TenderDetail";
 import NotFound from "./pages/NotFound";
+import CreateTender from "./pages/CreateTender";
+import TenderList from "./pages/TenderList";
+import TenderDetails from "./pages/TenderDetails";
+import CompanyProfile from "./pages/CompanyProfile";
 
 const queryClient = new QueryClient();
 
@@ -24,6 +28,11 @@ const App = () => (
             <Route path="/sources" element={<Sources />} />
             <Route path="/keywords" element={<Keywords />} />
             <Route path="/tender/:id" element={<TenderDetail />} />
+            <Route path="/create" element={<CreateTender />} />
+            <Route path="/tenders" element={<TenderList />} />
+          <Route path="/tenders/:id" element={<TenderDetails />} />
+            <Route path="/company" element={<CompanyProfile />} />
+
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>
