@@ -31,6 +31,7 @@ interface Tender {
   eligibility_criteria: string;
   required_turnover: number;
   required_experience_years: number;
+  ai_eligibility: EligibilityResult | null;
   tender_documents: Document[];
 }
 
@@ -520,19 +521,33 @@ const styles = `
   }
 
   .td-summary-section-title {
-    font-size: 10px;
-    font-weight: 700;
+    font-size: 11px;
+    font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 0.09em;
+    letter-spacing: 0.1em;
     color: #0284c7;
-    margin-bottom: 6px;
+    margin-bottom: 14px;
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
   }
 
+  .it-synopsis-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .it-synopsis-item { display: flex; flex-direction: column; gap: 4px; padding: 10px; background: #f8fafc; border-radius: 8px; border: 1px solid #f1f5f9; }
+  .it-synopsis-key { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+  .it-synopsis-val { font-size: 13px; font-weight: 600; color: #1e293b; line-height: 1.4; }
+  .it-synopsis-val.highlight { color: #0284c7; font-size: 15px; font-weight: 800; }
+
+  .it-date-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 12px; background: #f0f9ff; border-radius: 6px; border: 1px solid #e0f2fe; }
+  .it-date-event { flex: 1; font-size: 12.5px; font-weight: 600; color: #0369a1; }
+  .it-date-val { font-size: 12.5px; font-weight: 700; color: #0284c7; background: #fff; padding: 1px 6px; border-radius: 4px; border: 1px solid #e0f2fe; }
+
+  .it-bullet-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .it-bullet-item { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.6; color: #374151; }
+  .it-bullet-dot { color: #0284c7; font-weight: 900; }
+
   .td-summary-section-body {
-    font-size: 13px;
+    font-size: 13.5px;
     color: #374151;
     line-height: 1.7;
     white-space: pre-wrap;
@@ -652,7 +667,7 @@ const getFileExt = (filename: string) =>
   filename?.split(".").pop()?.toLowerCase() || "";
 
 const isViewable = (ext: string) =>
-  ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext);
+  ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "doc", "docx"].includes(ext);
 
 const isImage = (ext: string) =>
   ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext);
@@ -671,23 +686,37 @@ const InlinePreview = ({ doc }: { doc: Document }) => {
           </svg>
           <p>Preview not available for <strong style={{color:'#e2e8f0'}}>.{ext.toUpperCase() || "this file type"}</strong>. Please download to view.</p>
         </div>
-      ) : image ? (
-        <img src={doc.public_url} alt={doc.file_name} className="td-doc-preview-img" />
-      ) : (
-        <iframe src={doc.public_url} className="td-doc-preview-iframe" title={doc.file_name} />
-      )}
+     ) : image ? (
+  <img src={doc.public_url} alt={doc.file_name} className="td-doc-preview-img" />
+) : ext === "doc" || ext === "docx" ? (
+  <iframe
+    src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(
+      doc.public_url
+    )}`}
+    className="td-doc-preview-iframe"
+    title={doc.file_name}
+  />
+) : (
+  <iframe
+    src={doc.public_url}
+    className="td-doc-preview-iframe"
+    title={doc.file_name}
+  />
+)
+      }
     </div>
   );
 };
 
 /* ── Section icon map ─────────────────────────── */
 const SECTION_ICONS: Record<string, string> = {
-  "Scope of Work": "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 0 2-2h2a2 2 0 0 0 2 2",
-  "Key Dates": "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z",
-  "Financial Details": "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
-  "Eligibility & Requirements": "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
-  "Contact & Submission": "M3 8l7.89 5.26a2 2 0 0 0 2.22 0L21 8M5 19h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2z",
-  "Additional Notes": "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  "Synopsis":                   "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 0 2-2h2a2 2 0 0 0 2 2",
+  "Key Dates":                  "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z",
+  "Scope of Work":              "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 0 2-2h2a2 2 0 0 0 2 2",
+  "Eligibility — Financial":    "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  "Eligibility — Legal & Compliance": "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0 1 12 2.944a11.955 11.955 0 0 1-8.618 3.04A12.02 12.02 0 0 0 3 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z",
+  "Eligibility — Technical":    "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  "Equipment & Specifications": "M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
 };
 
 type SummaryState =
@@ -751,17 +780,69 @@ const SummaryPanel = ({ state, onRegenerate }: { state: SummaryState; onRegenera
         <div className="td-summary-grid">
           {state.sections.map((sec) => {
             const iconPath = SECTION_ICONS[sec.title];
+            const isSynopsis = sec.title === "Synopsis";
+            const isDates = sec.title === "Key Dates";
+            const isFullWidth = isSynopsis || sec.title === "Scope of Work";
+
+            const renderContent = () => {
+              if (isSynopsis) {
+                const items = sec.content.split("\n").filter(l => l.includes(":")).map(l => {
+                  const parts = l.split(":");
+                  return { key: parts[0].trim(), val: parts.slice(1).join(":").trim() };
+                });
+                return (
+                  <div className="it-synopsis-grid">
+                    {items.map((it, i) => (
+                      <div key={i} className="it-synopsis-item" style={it.key.includes("NAME") ? { gridColumn: "1 / -1" } : {}}>
+                        <div className="it-synopsis-key">{it.key}</div>
+                        <div className={`it-synopsis-val ${(it.key.includes("VALUE") || it.key.includes("EMD")) ? "highlight" : ""}`}>{it.val}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              if (isDates) {
+                const dates = sec.content.split("\n").filter(l => l.trim()).map(l => {
+                  let parts = l.includes("—") ? l.split("—") : l.split(":");
+                  return { event: parts[0].trim(), date: parts.slice(1).join(" ").trim() };
+                });
+                return (
+                  <div>
+                    {dates.map((d, i) => (
+                      <div key={i} className="it-date-row">
+                        <div className="it-date-event">{d.event}</div>
+                        <div className="it-date-val">{d.date}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              if (sec.content.includes("•")) {
+                return (
+                  <div className="it-bullet-list">
+                    {sec.content.split("•").filter(s => s.trim()).map((s, i) => (
+                      <div key={i} className="it-bullet-item">
+                        <span className="it-bullet-dot">·</span>
+                        <span>{s.trim()}</span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              return <div className="td-summary-section-body">{sec.content}</div>;
+            };
+
             return (
-              <div key={sec.title} className="td-summary-section">
+              <div key={sec.title} className="td-summary-section" style={isFullWidth ? { gridColumn: "1 / -1" } : {}}>
                 <div className="td-summary-section-title">
                   {iconPath && (
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d={iconPath}/>
                     </svg>
                   )}
                   {sec.title}
                 </div>
-                <div className="td-summary-section-body">{sec.content}</div>
+                {renderContent()}
               </div>
             );
           })}
@@ -875,6 +956,13 @@ const TenderDetails = () => {
         tender?.title,
         companyDocSummaries
       );
+
+      // Persist to Supabase
+      await supabase
+        .from("tenders")
+        .update({ ai_eligibility: result })
+        .eq("id", id);
+
       setEligibility({ status: "done", result });
     } catch (err: unknown) {
       let msg = "Eligibility check failed.";
@@ -930,6 +1018,11 @@ const TenderDetails = () => {
           }
         }
         if (Object.keys(initial).length) setSummaries(initial);
+      }
+
+      // Pre-load eligibility if exists
+      if (data?.ai_eligibility) {
+        setEligibility({ status: "done", result: data.ai_eligibility, cached: true });
       }
     }
     setLoading(false);

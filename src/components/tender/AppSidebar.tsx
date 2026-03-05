@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Globe, Settings, Shield, Zap, FileSliders, Building2 } from 'lucide-react';
+import { LayoutDashboard, Globe, Settings, Shield, Zap, FileSliders, Building2, Upload } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const links = [
@@ -8,6 +8,7 @@ const links = [
   { to: '/keywords', icon: Settings, label: 'Keywords' },
   { to: '/tenders', icon: FileSliders, label: 'Tenders' },
   { to: '/create', icon: Settings, label: 'Create Tender' },
+  { to: '/import', icon: Upload, label: 'Import from PDF' },
   { to: '/company', icon: Building2, label: 'Company Profile' },
 ];
 

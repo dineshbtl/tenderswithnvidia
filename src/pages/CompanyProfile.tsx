@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
-import { extractDocumentText, summarizeDocument, type SummarySection } from "../lib/groqSummarize";
+import { extractDocumentText, summarizeCompanyDocument, type SummarySection } from "../lib/groqSummarize";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 interface CompanyProfile {
@@ -545,16 +545,27 @@ const CompanyProfile = () => {
     setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
     try {
       const text = await extractDocumentText(doc.public_url, doc.file_name);
-      if (!text.trim()) throw new Error("No extractable text found in this document (it may be a scanned image or empty).");
-      const result = await summarizeDocument(text, doc.file_name);
+
+      let sections;
+      if (!text.trim()) {
+        // Scanned image PDF — save a fallback summary based on doc type + filename
+        // so the document is still registered and usable in eligibility checks
+        sections = [{
+          title: "Document Summary",
+          content: `This is a ${doc.doc_type} document (file: ${doc.file_name}). The PDF appears to be a scanned image and its text could not be extracted automatically. It has been registered and will be referenced by document type during eligibility checks.`,
+        }];
+      } else {
+        const result = await summarizeCompanyDocument(text, doc.file_name);
+        sections = result.sections;
+      }
 
       // Persist to Supabase
       await supabase
         .from("company_documents")
-        .update({ ai_summary: { sections: result.sections }, ai_summary_at: new Date().toISOString() })
+        .update({ ai_summary: { sections }, ai_summary_at: new Date().toISOString() })
         .eq("id", doc.id);
 
-      setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "done", sections: result.sections, cached: false } }));
+      setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "done", sections, cached: false } }));
     } catch (err: unknown) {
       let msg = "Failed to summarize document.";
       if (err instanceof Error) {

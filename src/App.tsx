@@ -13,6 +13,7 @@ import CreateTender from "./pages/CreateTender";
 import TenderList from "./pages/TenderList";
 import TenderDetails from "./pages/TenderDetails";
 import CompanyProfile from "./pages/CompanyProfile";
+import ImportTender from "./pages/ImportTender";
 
 const queryClient = new QueryClient();
 
@@ -29,6 +30,7 @@ const App = () => (
             <Route path="/keywords" element={<Keywords />} />
             <Route path="/tender/:id" element={<TenderDetail />} />
             <Route path="/create" element={<CreateTender />} />
+            <Route path="/import" element={<ImportTender />} />
             <Route path="/tenders" element={<TenderList />} />
           <Route path="/tenders/:id" element={<TenderDetails />} />
             <Route path="/company" element={<CompanyProfile />} />
