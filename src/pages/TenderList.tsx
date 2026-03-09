@@ -350,7 +350,7 @@ const statusClass = (status: string) => {
 };
 
 const formatDate = (dateStr: string) => {
-  if (!dateStr) return "—";
+  if (!dateStr) return { label: "—", overdue: false };
   const date = new Date(dateStr);
   const now = new Date();
   const overdue = date < now;
@@ -362,6 +362,12 @@ const TenderList = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [scraping, setScraping] = useState(false);
+  const [scrapeProgress, setScrapeProgress] = useState("");
+  const [scrapeError, setScrapeError] = useState("");
+  const [scrapeKeyword, setScrapeKeyword] = useState("cctv");
+  const [showLogs, setShowLogs] = useState(false);
+  const [logs, setLogs] = useState<string[]>([]);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -378,6 +384,71 @@ const TenderList = () => {
     if (error) console.error(error);
     else setTenders(data || []);
     setLoading(false);
+  };
+
+  const handleScrape = async () => {
+    if (!scrapeKeyword.trim()) return;
+    setScraping(true);
+    setScrapeProgress("Initializing scraper...");
+    setScrapeError("");
+    setLogs([]);
+    setShowLogs(true);
+    
+    try {
+      const response = await fetch("/api/scrape", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyword: scrapeKeyword })
+      });
+      
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error || "Failed to start scraping");
+      }
+      
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder("utf-8");
+      
+      if (!reader) throw new Error("No readable stream");
+      
+      let chunkBuffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        
+        chunkBuffer += decoder.decode(value, { stream: true });
+        const lines = chunkBuffer.split('\\n');
+        
+        // Keep the last incomplete line in the buffer
+        chunkBuffer = lines.pop() || "";
+        
+        lines.forEach(line => {
+          if (line.startsWith("data: ")) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.log) {
+                setScrapeProgress(data.log);
+                setLogs(prev => [...prev, data.log]);
+              }
+              if (data.error) {
+                setScrapeError(data.error);
+                setLogs(prev => [...prev, "ERROR: " + data.error]);
+              }
+              if (data.done) {
+                setScrapeProgress("Done ✓");
+                setScraping(false);
+                fetchTenders(); // Refresh list
+              }
+            } catch (e) {
+              // ignore parse error
+            }
+          }
+        });
+      }
+    } catch (err) {
+      setScrapeError((err as Error).message);
+      setScraping(false);
+    }
   };
 
   const filtered = tenders.filter((t) => {
@@ -404,11 +475,55 @@ const TenderList = () => {
               <h1 className="tl-title">Tender List</h1>
               <p className="tl-subtitle">Browse and manage all published tender listings.</p>
             </div>
-            <div className="tl-count">
-              <span>{filtered.length}</span>
-              {filtered.length === tenders.length ? "Total tenders" : `of ${tenders.length} tenders`}
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "10px" }}>
+              <div className="tl-count">
+                <span>{filtered.length}</span>
+                {filtered.length === tenders.length ? "Total tenders" : `of ${tenders.length} tenders`}
+              </div>
+              
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", background: "#fff", padding: "6px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+                <input 
+                  type="text" 
+                  value={scrapeKeyword}
+                  onChange={e => setScrapeKeyword(e.target.value)}
+                  placeholder="Keyword (e.g. cctv)" 
+                  style={{ border: "none", outline: "none", background: "#f1f5f9", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", width: "140px", fontFamily: "inherit" }}
+                  disabled={scraping}
+                />
+                <button
+                  onClick={handleScrape}
+                  disabled={scraping || !scrapeKeyword.trim()}
+                  style={{
+                    display: "inline-flex", alignItems: "center", gap: "6px",
+                    background: scraping ? "#cbd5e1" : "linear-gradient(135deg, #7c3aed, #0284c7)",
+                    color: "#fff", border: "none", padding: "8px 16px", borderRadius: "6px",
+                    fontSize: "13px", fontWeight: 600, cursor: scraping ? "not-allowed" : "pointer", fontFamily: "inherit"
+                  }}
+                >
+                  {scraping ? (
+                    <><span style={{ width: 12, height: 12, border: "2px solid rgba(255,255,255,0.3)", borderTopColor: "#fff", borderRadius: "50%", display: "inline-block", animation: "spin 0.6s linear infinite" }} /> Scraping...</>
+                  ) : "Run Scraper"}
+                </button>
+              </div>
             </div>
           </div>
+
+          {/* Scraper Logs Panel */}
+          {showLogs && (
+            <div style={{ marginBottom: 20, background: "#0f172a", borderRadius: 8, overflow: "hidden" }}>
+              <div style={{ padding: "10px 16px", background: "#1e293b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ color: "#fff", fontSize: 13, fontWeight: 600 }}>Scraper Progress: {scrapeProgress}</span>
+                <div style={{ display: "flex", gap: 10 }}>
+                  {scrapeError && <span style={{ color: "#f87171", fontSize: 13 }}>{scrapeError}</span>}
+                  <button onClick={() => setShowLogs(false)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 16 }}>×</button>
+                </div>
+              </div>
+              <div style={{ padding: "16px", maxHeight: "250px", overflowY: "auto", fontFamily: "monospace", fontSize: 12, color: "#a5b4fc", lineHeight: 1.5 }}>
+                {logs.length === 0 && <span style={{ color: "#64748b" }}>Waiting for scraper to start...</span>}
+                {logs.map((log, i) => <div key={i} style={{ color: log.includes("ERROR") || log.includes("✗") ? "#fca5a5" : log.includes("✓") || log.includes("+") ? "#86efac" : "inherit" }}>{log}</div>)}
+              </div>
+            </div>
+          )}
 
           {/* Toolbar */}
           <div className="tl-toolbar">
