@@ -268,12 +268,22 @@ const ImportTender: React.FC = () => {
       setAnalysisProgress("Finalizing Eligibility Assessment...");
 
       // Run eligibility with the proper summary formatting for better accuracy
-      const eligibility = await checkTenderEligibility(
-        [{ fileName: files[0].name, sections: summary.sections }],
-        company || {},
-        fieldsResult.title || files[0].name,
-        companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
-      );
+      let eligibility;
+      try {
+        eligibility = await checkTenderEligibility(
+          [{ fileName: files[0].name, sections: summary.sections }],
+          company || {},
+          fieldsResult.title || files[0].name,
+          companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
+        );
+      } catch (eligErr: any) {
+        console.warn("Eligibility check failed:", eligErr);
+        eligibility = {
+          verdict: "unknown",
+          summary: "Eligibility could not be determined automatically. Please review the extracted fields and confirm manually.",
+          checks: [],
+        };
+      }
 
       setSummaryData(summary);
       setFields(fieldsResult);
@@ -348,7 +358,21 @@ const ImportTender: React.FC = () => {
   };
 
   const renderSummary = () => {
-    if (!summaryData) return null;
+    if (!summaryData) {
+      return (
+        <div className="it-error-box" style={{ background: "#f0f9ff", borderColor: "#bae6fd", color: "#0369a1" }}>
+          No audit report data available. Try re-running the extraction or use the Edit Details step to verify fields.
+        </div>
+      );
+    }
+
+    if (!summaryData.sections?.length) {
+      return (
+        <div className="it-error-box" style={{ background: "#fefce8", borderColor: "#fde68a", color: "#92400e" }}>
+          Tender audit summary is empty. This can happen if GPT output was not in expected format. Data in Edit Details is still usable.
+        </div>
+      );
+    }
 
     const parseSynopsis = (content: string) => {
       return content.split("\n").filter(l => l.includes(":")).map(l => {
@@ -511,7 +535,7 @@ const ImportTender: React.FC = () => {
                 onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}
                 onClick={() => fileRef.current?.click()}
               >
-                <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx" onChange={e => handleFiles(e.target.files)} style={{ display: "none" }} />
+                <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx" onChange={e => handleFiles(e.target.files)} style={{ display: "none" }} />
                 <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="1.5" style={{ marginBottom: 16 }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 <div style={{ fontWeight: 600 }}>Click or drag tender documents here</div>
                 <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>Supports PDF, DOC, DOCX</div>

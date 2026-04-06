@@ -1,9 +1,30 @@
 import * as pdfjsLib from "pdfjs-dist";
 import PdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth";
+import * as XLSX from "xlsx";
+import { getLLMConfig, llmChat } from "./llmClient";
 
 // Use the locally bundled worker (served by Vite) — no CDN required
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorkerUrl;
+
+/**
+ * Extracts all text from a PDF given its binary data.
+ */
+export function extractPdfFromArrayBuffer(arrayBuffer: ArrayBuffer): Promise<string> {
+  return (async () => {
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pages: string[] = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const pageText = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+      pages.push(pageText);
+    }
+    return pages.join("\n\n");
+  })();
+}
 
 /**
  * Extracts all text from a PDF at the given URL.
@@ -13,20 +34,7 @@ export async function extractPdfText(url: string): Promise<string> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Failed to fetch PDF: ${response.statusText}`);
   const arrayBuffer = await response.arrayBuffer();
-
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const pages: string[] = [];
-
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const pageText = content.items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
-    pages.push(pageText);
-  }
-
-  return pages.join("\n\n");
+  return extractPdfFromArrayBuffer(arrayBuffer);
 }
 
 /**
@@ -92,8 +100,204 @@ async function extractDocBinaryText(arrayBuffer: ArrayBuffer): Promise<string> {
 }
 
 /**
+ * Extracts text from an Excel file (.xls or .xlsx) at the given URL.
+ * Each sheet is dumped as CSV-like text with a "Sheet: Name" header for the LLM.
+ */
+export async function extractExcelText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Failed to fetch Excel file: ${response.statusText}`);
+  const arrayBuffer = await response.arrayBuffer();
+  const workbook = XLSX.read(arrayBuffer, { type: "array" });
+  const parts: string[] = [];
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false, strip: true });
+    if (csv.trim()) parts.push(`Sheet: ${sheetName}\n${csv}`);
+  }
+  if (!parts.length) throw new Error("Excel file has no readable sheets or data.");
+  return parts.join("\n\n");
+}
+
+/**
+ * Extracts document text from binary data (when fetch fails or data is already loaded).
+ * Use when public_url fetch returns 400/403 (e.g. Supabase storage with restricted access).
+ */
+// export async function extractDocumentTextFromBuffer(
+//   arrayBuffer: ArrayBuffer,
+//   fileName: string
+// ): Promise<string> {
+//   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+//   if (ext === "pdf") return extractPdfFromArrayBuffer(arrayBuffer);
+//   if (ext === "docx") {
+//     const result = await mammoth.extractRawText({ arrayBuffer });
+//     return result.value;
+//   }
+//   if (ext === "doc") return extractDocBinaryText(arrayBuffer);
+//   if (ext === "xls" || ext === "xlsx") {
+//     const workbook = XLSX.read(arrayBuffer, { type: "array" });
+//     const parts: string[] = [];
+//     for (const sheetName of workbook.SheetNames) {
+//       const sheet = workbook.Sheets[sheetName];
+//       if (!sheet) continue;
+//       const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false, strip: true });
+//       if (csv.trim()) parts.push(`Sheet: ${sheetName}\n${csv}`);
+//     }
+//     if (!parts.length) throw new Error("Excel file has no readable sheets or data.");
+//     return parts.join("\n\n");
+//   }
+//   throw new Error(`UNSUPPORTED_TYPE:${ext.toUpperCase()}`);
+// }
+
+
+/**
+ * Extracts document text from binary data with intelligent routing:
+ * - PDFs: Try Docling first (complex layouts/scanned), fallback to pdfjs
+ * - DOCX/DOC/XLSX: Use existing extractors
+ * 
+ * @param arrayBuffer - Raw file bytes
+ * @param fileName - Original filename (for extension detection)
+ * @param onProgress - Optional callback for OCR progress (0-100)
+ * @returns Promise<string> - Extracted text content
+ */
+export async function extractDocumentTextFromBuffer(
+  arrayBuffer: ArrayBuffer,
+  fileName: string,
+  onProgress?: (progress: number) => void
+): Promise<string> {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  
+  // ═══════════════════════════════════════════════════
+  // PDF: Try Docling first, then fallback to pdfjs
+  // ═══════════════════════════════════════════════════
+  if (ext === "pdf") {
+    // Attempt 1: Docling for complex/scanned PDFs
+    try {
+      onProgress?.(10);
+      
+      const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      
+      const doclingResult = await extractTextWithDocling(file, (progress) => {
+        // Map Docling's 0-100 progress to our 10-90 range (reserved for OCR phase)
+        const mapped = 10 + Math.round(progress * 0.8);
+        onProgress?.(mapped);
+      });
+      
+      onProgress?.(95);
+      
+      // Docling succeeded — return rich markdown text
+      console.log(`✓ Docling extracted ${doclingResult.text.length} chars from ${fileName}`);
+      return doclingResult.text;
+      
+    } catch (doclingErr) {
+      console.warn('⚠ Docling failed for', fileName, '— falling back to pdfjs:', doclingErr);
+      // Continue to fallback below
+    }
+    
+    // Attempt 2: Standard pdfjs extraction (for text-based PDFs)
+    try {
+      onProgress?.(50);
+      const text = await extractPdfFromArrayBuffer(arrayBuffer);
+      onProgress?.(100);
+      
+      if (text.trim().length > 100) {
+        console.log(`✓ pdfjs extracted ${text.length} chars from ${fileName}`);
+        return text;
+      }
+      
+      throw new Error('pdfjs returned insufficient text');
+    } catch (pdfjsErr) {
+      console.error('❌ pdfjs also failed for', fileName, pdfjsErr);
+      throw new Error(
+        `Failed to extract text from PDF "${fileName}". ` +
+        `The file may be: (1) a low-quality scan, (2) password-protected, ` +
+        `or (3) contain only images. Try re-saving as a text-based PDF.`
+      );
+    }
+  }
+  
+  // ═══════════════════════════════════════════════════
+  // DOCX: Use mammoth
+  // ═══════════════════════════════════════════════════
+  if (ext === "docx") {
+    try {
+      onProgress?.(30);
+      const result = await mammoth.extractRawText({ arrayBuffer });
+      onProgress?.(100);
+      
+      if (!result.value?.trim()) {
+        throw new Error('mammoth returned empty text');
+      }
+      
+      console.log(`✓ mammoth extracted ${result.value.length} chars from ${fileName}`);
+      return result.value;
+    } catch (err) {
+      console.error('❌ mammoth failed for', fileName, err);
+      throw new Error(`Failed to extract text from DOCX "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  }
+  
+  // ═══════════════════════════════════════════════════
+  // DOC (legacy): Binary extraction with fallback
+  // ═══════════════════════════════════════════════════
+  if (ext === "doc") {
+    try {
+      onProgress?.(30);
+      const text = await extractDocBinaryText(arrayBuffer);
+      onProgress?.(100);
+      
+      console.log(`✓ extractDocBinaryText extracted ${text.length} chars from ${fileName}`);
+      return text;
+    } catch (err) {
+      console.error('❌ extractDocBinaryText failed for', fileName, err);
+      throw new Error(`Failed to extract text from DOC "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  }
+  
+  // ═══════════════════════════════════════════════════
+  // XLSX/XLS: Use xlsx library
+  // ═══════════════════════════════════════════════════
+  if (ext === "xlsx" || ext === "xls") {
+    try {
+      onProgress?.(30);
+      const workbook = XLSX.read(arrayBuffer, { type: "array" });
+      const parts: string[] = [];
+      
+      for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName];
+        if (!sheet) continue;
+        
+        const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false, strip: true });
+        if (csv.trim()) {
+          parts.push(`Sheet: ${sheetName}\n${csv}`);
+        }
+      }
+      
+      onProgress?.(100);
+      
+      if (!parts.length) {
+        throw new Error('No readable sheets found');
+      }
+      
+      const result = parts.join("\n\n");
+      console.log(`✓ xlsx extracted ${result.length} chars from ${fileName} (${workbook.SheetNames.length} sheets)`);
+      return result;
+    } catch (err) {
+      console.error('❌ xlsx extraction failed for', fileName, err);
+      throw new Error(`Failed to extract text from Excel "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  }
+  
+  // ═══════════════════════════════════════════════════
+  // Unsupported format
+  // ═══════════════════════════════════════════════════
+  throw new Error(`UNSUPPORTED_TYPE:${ext.toUpperCase()}`);
+}
+
+/**
  * Dispatcher — picks the right extractor based on file extension.
- * Supports PDF (.pdf), modern Word (.docx), and legacy Word (.doc).
+ * Supports PDF (.pdf), Word (.docx, .doc), and Excel (.xls, .xlsx).
  */
 export async function extractDocumentText(url: string, fileName: string): Promise<string> {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
@@ -105,6 +309,7 @@ export async function extractDocumentText(url: string, fileName: string): Promis
     const arrayBuffer = await response.arrayBuffer();
     return extractDocBinaryText(arrayBuffer);
   }
+  if (ext === "xls" || ext === "xlsx") return extractExcelText(url);
   throw new Error(`UNSUPPORTED_TYPE:${ext.toUpperCase()}`);
 }
 
@@ -132,8 +337,7 @@ export interface ExtractedTenderFields {
 export async function extractTenderFields(
   text: string
 ): Promise<ExtractedTenderFields> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") throw new Error("GROQ_KEY_MISSING");
+  getLLMConfig(); // throw if not configured (Groq key missing or invalid)
 
   // Reduced from 20k to stay within 8k TPM (input + output)
   const truncated = text.length > 15000 ? text.slice(0, 15000) + "\n\n[Document truncated]" : text;
@@ -163,8 +367,7 @@ Respond ONLY with a valid JSON object. All values must be strings. Rules:
 Return ONLY the JSON object, no markdown, no extra text:
 {"title":"","reference_no":"","description":"","authority_name":"","authority_type":"","state":"","district":"","estimated_value":"","emd_amount":"","tender_fee":"","published_date":"","bid_end_date":"","eligibility_criteria":"","required_turnover":"","required_experience_years":""}`;
 
-  const response = await groqFetch(apiKey, {
-    model: "openai/gpt-oss-120b",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0,
     max_tokens: 2000,
@@ -172,7 +375,7 @@ Return ONLY the JSON object, no markdown, no extra text:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -204,7 +407,57 @@ function cleanJsonResponse(raw: string): string {
   // Fix trailing commas: [1,2,] -> [1,2] and {"a":1,} -> {"a":1}
   cleaned = cleaned.replace(/,\s*([\}\]])/g, "$1");
 
+  // Fix unescaped newlines inside string values (common LLM output error)
+  cleaned = repairJsonStrings(cleaned);
+
   return cleaned;
+}
+
+/**
+ * Replaces literal newlines inside JSON string values with spaces so JSON.parse can succeed.
+ * Walks the string and when inside a double-quoted value, replaces newlines/tabs with space.
+ */
+function repairJsonStrings(json: string): string {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  let escape = false;
+
+  while (i < json.length) {
+    const c = json[i];
+    if (escape) {
+      out += c;
+      escape = false;
+      i++;
+      continue;
+    }
+    if (c === "\\" && inString) {
+      out += c;
+      escape = true;
+      i++;
+      continue;
+    }
+    if (!inString) {
+      out += c;
+      if (c === '"') inString = true;
+      i++;
+      continue;
+    }
+    if (c === '"') {
+      out += c;
+      inString = false;
+      i++;
+      continue;
+    }
+    if (c === "\n" || c === "\r" || c === "\t") {
+      out += c === "\t" ? " " : " ";
+      i++;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 export interface SummarySection {
@@ -218,51 +471,13 @@ export interface TenderSummary {
 }
 
 /**
- * Wraps a Groq API fetch with automatic retry on rate-limit (429) errors.
- * Parses the "try again in X.XXs" from the error body and waits accordingly.
- */
-async function groqFetch(
-  apiKey: string,
-  body: object,
-  maxRetries = 3
-): Promise<Response> {
-  const url = "https://api.groq.com/openai/v1/chat/completions";
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${apiKey}`,
-  };
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
-
-    if (response.status !== 429) return response;
-
-    // Parse wait time from the error message: "try again in 4.89s"
-    const errText = await response.text();
-    const match = errText.match(/try again in ([\d.]+)s/i);
-    const waitMs = match ? Math.ceil(parseFloat(match[1]) * 1000) + 500 : 6000;
-
-    if (attempt < maxRetries - 1) {
-      await new Promise((r) => setTimeout(r, waitMs));
-    } else {
-      throw new Error(`Groq API error: ${errText}`);
-    }
-  }
-
-  throw new Error("Groq API: max retries exceeded.");
-}
-
-/**
- * Sends extracted text to Groq API and returns a structured tender summary.
+ * Sends extracted text to the configured LLM (Groq or Ollama) and returns a structured tender summary.
  */
 export async function summarizeDocument(
   text: string,
   fileName: string
 ): Promise<TenderSummary> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") {
-    throw new Error("GROQ_KEY_MISSING");
-  }
+  getLLMConfig(); // throw if not configured
 
   // Truncate more tightly (16k chars ≈ 4k tokens) to stay within 8k TPM
   const truncated = text.length > 16000 ? text.slice(0, 16000) + "\n\n[Document truncated for summary]" : text;
@@ -316,8 +531,7 @@ Rules:
 - Do not include any text outside the JSON.
 - Do not truncate or abbreviate content — extract all available detail.`;
 
-  const response = await groqFetch(apiKey, {
-    model: "openai/gpt-oss-120b",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0,
     max_tokens: 3000,
@@ -325,7 +539,7 @@ Rules:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -368,10 +582,7 @@ export async function summarizeCompanyDocument(
   text: string,
   fileName: string
 ): Promise<TenderSummary> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") {
-    throw new Error("GROQ_KEY_MISSING");
-  }
+  getLLMConfig(); // throw if not configured
 
   // Truncate very long documents to avoid token limits
   const truncated = text.length > 12000 ? text.slice(0, 12000) + "\n\n[Document truncated for summary]" : text;
@@ -391,8 +602,7 @@ Write a thorough, free-form summary (150–300 words) that captures:
 Respond ONLY with a JSON object in this exact format (no markdown, no extra text):
 { "sections": [{ "title": "Document Summary", "content": "your full summary here" }] }`;
 
-  const response = await groqFetch(apiKey, {
-    model: "openai/gpt-oss-120b",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0,
     max_tokens: 1024,
@@ -400,7 +610,7 @@ Respond ONLY with a JSON object in this exact format (no markdown, no extra text
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -450,8 +660,7 @@ export async function checkTenderEligibility(
   tenderTitle?: string,
   companyDocSummaries?: { fileName: string; sections: SummarySection[] }[]
 ): Promise<EligibilityResult> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") throw new Error("GROQ_KEY_MISSING");
+  getLLMConfig(); // throw if not configured
 
   if (!tenderSummaries.length) {
     throw new Error("NO_SUMMARIES");
@@ -526,20 +735,10 @@ Based ONLY on what is mentioned in the tender documents, check every eligibility
 IMPORTANT: If a company profile field says "check company documents", look in the COMPANY SUPPORTING DOCUMENTS section above for that information (e.g. PAN number from a PAN document summary, GST from GST certificate summary, turnover from CA certificate summary). If found there, mark it as present and note the source.
 If company supporting documents are provided, use them to verify and supplement company profile claims.
 
-Respond ONLY with a JSON object in exactly this format (no markdown, no extra text):
-{
-  "verdict": "eligible" | "partial" | "not-eligible" | "unknown",
-  "summary": "1-2 sentence overall assessment",
-  "checks": [
-    {
-      "criterion": "Criterion name",
-      "required": "What the tender requires",
-      "yours": "What the company has (or 'Not provided' if missing from profile)",
-      "pass": true | false,
-      "note": "Optional short note on why pass/fail"
-    }
-  ]
-}
+Respond with ONLY a valid JSON object. No markdown code blocks, no explanation, no text before or after.
+Format:
+{"verdict":"eligible|partial|not-eligible|unknown","summary":"1-2 sentence assessment","checks":[{"criterion":"Name","required":"Requirement","yours":"Company value","pass":true,"note":"Short note"}]}
+Each string value must be on one line. Use spaces not newlines inside strings. Escape any quotes in strings with backslash.
 
 Rules:
 - Only include criteria actually mentioned in the tender documents.
@@ -551,40 +750,141 @@ Rules:
 - Be concise but specific. Do not hallucinate requirements not in the tender.
 - verdict is "eligible" if all checks pass, "partial" if some pass, "not-eligible" if none pass, "unknown" if no eligibility criteria found.`;
 
-  const response = await groqFetch(apiKey, {
-    model: "openai/gpt-oss-120b",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0,
-    max_tokens: 2000,
+    max_tokens: 4096,
   });
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
   const raw: string = data.choices?.[0]?.message?.content || "";
-  const cleaned = cleanJsonResponse(raw);
+  let parsed: EligibilityResult | null = null;
 
+  // Try raw first (LLM may output valid JSON)
   try {
-    return JSON.parse(cleaned) as EligibilityResult;
+    parsed = JSON.parse(raw) as EligibilityResult;
+    if (parsed?.verdict && Array.isArray(parsed.checks)) return parsed;
+  } catch { /* fall through */ }
+
+  const cleaned = cleanJsonResponse(raw);
+  try {
+    parsed = JSON.parse(cleaned) as EligibilityResult;
+    if (parsed?.verdict && Array.isArray(parsed.checks)) return parsed;
   } catch (err) {
     console.error("Eligibility Parse Error:", err, "Raw:", raw);
-    // Partial recovery: try to salvage verdict + summary even from a truncated response
+    // Partial recovery: extract verdict, summary, and checks via regex / brace-counting
     const verdictMatch = cleaned.match(/"verdict"\s*:\s*"(eligible|partial|not-eligible|unknown)"/);
-    const summaryMatch = cleaned.match(/"summary"\s*:\s*"([^"]+)"/);
-    const checksMatches = [...cleaned.matchAll(/\{[^{}]*"criterion"[^{}]*\}/g)];
-    
+    const summaryMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    let checks: EligibilityCheck[] = [];
+
+    // Try simple regex first (works when no braces in string values)
+    const simpleMatches = [...cleaned.matchAll(/\{\s*"criterion"\s*:\s*"([^"]*)"\s*,\s*"required"\s*:\s*"([^"]*)"\s*,\s*"yours"\s*:\s*"([^"]*)"\s*,\s*"pass"\s*:\s*(true|false)(?:\s*,\s*"note"\s*:\s*"([^"]*)")?\s*\}/g)];
+    if (simpleMatches.length > 0) {
+      checks = simpleMatches.map((m) => ({
+        criterion: m[1],
+        required: m[2],
+        yours: m[3],
+        pass: m[4] === "true",
+        note: m[5] || undefined,
+      }));
+    } else {
+      // Fallback: extract check objects by brace-counting (handles nested braces in strings)
+      const checksStart = cleaned.indexOf('"checks"');
+      if (checksStart >= 0) {
+        const arrayStart = cleaned.indexOf("[", checksStart);
+        if (arrayStart >= 0) {
+          let depth = 0;
+          let objStart = -1;
+          for (let i = arrayStart; i < cleaned.length; i++) {
+            const c = cleaned[i];
+            if (c === "{") {
+              if (depth === 0) objStart = i;
+              depth++;
+            } else if (c === "}") {
+              depth--;
+              if (depth === 0 && objStart >= 0) {
+                const objStr = cleaned.slice(objStart, i + 1);
+                try {
+                  const parsed = JSON.parse(objStr) as EligibilityCheck;
+                  if (parsed.criterion && typeof parsed.pass === "boolean") checks.push(parsed);
+                } catch { /* skip malformed object */ }
+                objStart = -1;
+              }
+            } else if (c === "]") break;
+          }
+        }
+      }
+    }
+
     if (verdictMatch) {
       return {
         verdict: verdictMatch[1] as EligibilityResult["verdict"],
-        summary: summaryMatch?.[1] ?? "Assessment partially completed — response was truncated.",
-        checks: checksMatches.map((m) => {
-          try { return JSON.parse(m[0]); } catch { return null; }
-        }).filter(Boolean) as EligibilityCheck[],
+        summary: (summaryMatch?.[1] ?? "Assessment partially completed.").replace(/\\n/g, "\n"),
+        checks,
       };
     }
     throw new Error("Failed to parse eligibility response from AI. Please try again.");
   }
 }
+
+
+
+/**
+ * Calls the local Docling OCR service to extract structured content.
+ */
+export async function extractTextWithDocling(
+  file: File,
+  onProgress?: (progress: number) => void
+): Promise<{
+  text: string;
+  structured: any;
+  tables: Array<{ caption: string; data: string[][] }>;
+  pages: number;
+}> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  onProgress?.(10);
+
+  try {
+    const response = await fetch('http://localhost:8000/api/ocr', {
+      method: 'POST',
+      body: formData,
+    });
+
+    onProgress?.(50);
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('❌ Docling API error:', response.status, errorText);
+      throw new Error(`Docling OCR failed (${response.status}): ${errorText}`);
+    }
+
+    onProgress?.(80);
+
+    const result = await response.json();
+    console.log('✅ Docling response received:', {
+      textLength: result.text?.length || 0,
+      tablesCount: result.tables?.length || 0,
+      pages: result.pages
+    });
+    
+    onProgress?.(100);
+
+    return {
+      text: result.text || '',
+      structured: result.structured || {},
+      tables: result.tables || [],
+      pages: result.pages || 1,
+    };
+  } catch (err) {
+    console.error('❌ Docling fetch error:', err);
+    throw err;
+  }
+}
+

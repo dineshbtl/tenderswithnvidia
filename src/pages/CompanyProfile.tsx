@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { extractDocumentText, summarizeCompanyDocument, type SummarySection } from "../lib/groqSummarize";
+import { isOllamaEnabled } from "../lib/llmClient";
 
 /* ── Types ─────────────────────────────────────────────────────── */
 interface CompanyProfile {
@@ -455,7 +456,7 @@ const CompanyProfile = () => {
   type DocSummaryState =
     | { status: "idle" }
     | { status: "loading" }
-    | { status: "done"; sections: SummarySection[]; cached?: boolean }
+    | { status: "done"; sections: SummarySection[]; cached?: boolean; open?: boolean }
     | { status: "error"; message: string };
   const [docSummaries, setDocSummaries] = useState<Record<string, DocSummaryState>>({});
 
@@ -505,7 +506,7 @@ const CompanyProfile = () => {
     const initial: typeof docSummaries = {};
     for (const d of docs) {
       if (d.ai_summary?.sections?.length) {
-        initial[d.id] = { status: "done", sections: d.ai_summary.sections, cached: true };
+        initial[d.id] = { status: "done", sections: d.ai_summary.sections, cached: true, open: false };
       }
     }
     setDocSummaries((prev) => ({ ...prev, ...initial }));
@@ -535,12 +536,16 @@ const CompanyProfile = () => {
 
   const handleDocSummarize = async (doc: CompanyDoc, force = false) => {
     const cur = docSummaries[doc.id];
-    // Toggle off if done and not forcing
+    if (cur?.status === "loading") return;
+
+    // When already done and not forcing, toggle visibility only.
     if (!force && cur?.status === "done") {
-      setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "idle" } }));
+      setDocSummaries((prev) => ({
+        ...prev,
+        [doc.id]: { ...cur, status: "done", open: !(cur.open ?? true) },
+      }));
       return;
     }
-    if (cur?.status === "loading") return;
 
     setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
     try {
@@ -565,11 +570,14 @@ const CompanyProfile = () => {
         .update({ ai_summary: { sections }, ai_summary_at: new Date().toISOString() })
         .eq("id", doc.id);
 
-      setDocSummaries((prev) => ({ ...prev, [doc.id]: { status: "done", sections, cached: false } }));
+      setDocSummaries((prev) => ({
+        ...prev,
+        [doc.id]: { status: "done", sections, cached: false, open: true },
+      }));
     } catch (err: unknown) {
       let msg = "Failed to summarize document.";
       if (err instanceof Error) {
-        if (err.message === "GROQ_KEY_MISSING") msg = "Groq API key not configured. Set VITE_GROQ_API_KEY in your .env file.";
+        if (err.message === "GROQ_KEY_MISSING") msg = "LLM not configured. Set VITE_GROQ_API_KEY for Groq or VITE_USE_OLLAMA=true for local Ollama in .env.";
         else if (err.message.startsWith("UNSUPPORTED_TYPE:")) {
           const ext = err.message.split(":")[1];
           msg = `Summarization is not supported for .${ext} files. Upload a PDF or DOCX instead.`;
@@ -965,9 +973,10 @@ const CompanyProfile = () => {
                       const ext = doc.file_name.split(".").pop()?.toLowerCase() ?? "";
                       const canSummarize = ["pdf","docx","doc"].includes(ext);
                       const sum = docSummaries[doc.id] ?? { status: "idle" };
-                      const isSummarized = sum.status === "done";
+                      const isDone = sum.status === "done";
                       const isLoading = sum.status === "loading";
-                      const showPanel = sum.status !== "idle";
+                      const isExpanded = isDone ? (sum.open ?? true) : false;
+                      const showPanel = sum.status === "loading" || sum.status === "error" || isExpanded;
                       return (
                         <div key={doc.id} style={{ borderRadius: 8, border: "1px solid #e2e8f0", overflow: "hidden", background: "#fafafa" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", flexWrap: "wrap" }}>
@@ -984,9 +993,14 @@ const CompanyProfile = () => {
                               <button
                                 onClick={() => handleDocSummarize(doc)}
                                 disabled={isLoading}
-                                style={{ display:"inline-flex", alignItems:"center", gap:5, fontSize:11, fontWeight:600, fontFamily:"inherit", padding:"5px 10px", borderRadius:6, border:`1px solid ${isSummarized?"#7c3aed":"rgba(109,40,217,0.2)"}`, background:isSummarized?"#7c3aed":"rgba(109,40,217,0.06)", color:isSummarized?"#fff":"#7c3aed", cursor:isLoading?"wait":"pointer", flexShrink:0 }}
+                                style={{ display:"inline-flex", alignItems:"center", gap:5, fontSize:11, fontWeight:600, fontFamily:"inherit", padding:"5px 10px", borderRadius:6, border:`1px solid ${isDone?"#7c3aed":"rgba(109,40,217,0.2)"}`, background:isDone?"#7c3aed":"rgba(109,40,217,0.06)", color:isDone?"#fff":"#7c3aed", cursor:isLoading?"wait":"pointer", flexShrink:0 }}
                               >
-                                {isLoading ? (<><span style={{width:10,height:10,border:"1.5px solid rgba(109,40,217,0.3)",borderTopColor:"#7c3aed",borderRadius:"50%",display:"inline-block",animation:"spin 0.6s linear infinite"}}/> Summarizing…</>) : isSummarized ? "Hide Summary" : "✦ Summarize"}
+                                {isLoading ? (
+                                <>
+                                  <span style={{width:10,height:10,border:"1.5px solid rgba(109,40,217,0.3)",borderTopColor:"#7c3aed",borderRadius:"50%",display:"inline-block",animation:"spin 0.6s linear infinite"}}/>
+                                  Summarizing…
+                                </>
+                              ) : isDone && isExpanded ? "Hide Summary" : isDone && !isExpanded ? "Show Summary" : "✦ Summarize"}
                               </button>
                             )}
                             <button className="cp-doc-btn cp-doc-del" onClick={() => handleDelete(doc)}>
@@ -1017,7 +1031,7 @@ const CompanyProfile = () => {
                                   <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12,flexWrap:"wrap"}}>
                                     <span style={{fontSize:9,fontWeight:700,textTransform:"uppercase",letterSpacing:"0.1em",background:"rgba(124,58,237,0.1)",border:"1px solid rgba(124,58,237,0.2)",color:"#7c3aed",padding:"2px 8px",borderRadius:999}}>✦ AI Summary</span>
                                     {sum.cached && <span style={{fontSize:9,fontWeight:700,background:"rgba(34,197,94,0.08)",border:"1px solid rgba(34,197,94,0.2)",color:"#16a34a",padding:"2px 8px",borderRadius:999}}>✓ Cached</span>}
-                                    <span style={{marginLeft:"auto",fontSize:10,color:"#94a3b8",fontStyle:"italic"}}>Powered by Groq</span>
+                                    <span style={{marginLeft:"auto",fontSize:10,color:"#94a3b8",fontStyle:"italic"}}>Powered by {isOllamaEnabled() ? "Ollama" : "Groq"}</span>
                                     {sum.cached && <button onClick={()=>handleDocSummarize(doc,true)} style={{fontSize:10,color:"#64748b",background:"none",border:"1px solid #e2e8f0",borderRadius:5,padding:"2px 8px",cursor:"pointer",fontFamily:"inherit",marginLeft:4}}>↻ Re-generate</button>}
                                   </div>
                                   <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>

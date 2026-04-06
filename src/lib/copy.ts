@@ -1,6 +1,8 @@
 import * as pdfjsLib from "pdfjs-dist";
 import PdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth";
+import * as XLSX from "xlsx";
+import { getLLMConfig, llmChat } from "./llmClient";
 
 // Use the locally bundled worker (served by Vite) — no CDN required
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorkerUrl;
@@ -92,8 +94,27 @@ async function extractDocBinaryText(arrayBuffer: ArrayBuffer): Promise<string> {
 }
 
 /**
+ * Extracts text from an Excel file (.xls or .xlsx) at the given URL.
+ */
+async function extractExcelText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Failed to fetch Excel file: ${response.statusText}`);
+  const arrayBuffer = await response.arrayBuffer();
+  const workbook = XLSX.read(arrayBuffer, { type: "array" });
+  const parts: string[] = [];
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false, strip: true });
+    if (csv.trim()) parts.push(`Sheet: ${sheetName}\n${csv}`);
+  }
+  if (!parts.length) throw new Error("Excel file has no readable sheets or data.");
+  return parts.join("\n\n");
+}
+
+/**
  * Dispatcher — picks the right extractor based on file extension.
- * Supports PDF (.pdf), modern Word (.docx), and legacy Word (.doc).
+ * Supports PDF (.pdf), Word (.docx, .doc), and Excel (.xls, .xlsx).
  */
 export async function extractDocumentText(url: string, fileName: string): Promise<string> {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
@@ -105,6 +126,7 @@ export async function extractDocumentText(url: string, fileName: string): Promis
     const arrayBuffer = await response.arrayBuffer();
     return extractDocBinaryText(arrayBuffer);
   }
+  if (ext === "xls" || ext === "xlsx") return extractExcelText(url);
   throw new Error(`UNSUPPORTED_TYPE:${ext.toUpperCase()}`);
 }
 
@@ -132,8 +154,7 @@ export interface ExtractedTenderFields {
 export async function extractTenderFields(
   text: string
 ): Promise<ExtractedTenderFields> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") throw new Error("GROQ_KEY_MISSING");
+  getLLMConfig(); // throw if not configured
 
   const truncated = text.length > 14000 ? text.slice(0, 14000) + "\n\n[Document truncated]" : text;
 
@@ -162,8 +183,7 @@ Respond ONLY with a valid JSON object. All values must be strings. Rules:
 Return ONLY the JSON object, no markdown, no extra text:
 {"title":"","reference_no":"","description":"","authority_name":"","authority_type":"","state":"","district":"","estimated_value":"","emd_amount":"","tender_fee":"","published_date":"","bid_end_date":"","eligibility_criteria":"","required_turnover":"","required_experience_years":""}`;
 
-  const response = await groqFetch(apiKey, {
-    model: "llama-3.3-70b-versatile",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0.1,
     max_tokens: 3000,
@@ -171,7 +191,7 @@ Return ONLY the JSON object, no markdown, no extra text:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -217,51 +237,13 @@ export interface TenderSummary {
 }
 
 /**
- * Wraps a Groq API fetch with automatic retry on rate-limit (429) errors.
- * Parses the "try again in X.XXs" from the error body and waits accordingly.
- */
-async function groqFetch(
-  apiKey: string,
-  body: object,
-  maxRetries = 3
-): Promise<Response> {
-  const url = "https://api.groq.com/openai/v1/chat/completions";
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${apiKey}`,
-  };
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
-
-    if (response.status !== 429) return response;
-
-    // Parse wait time from the error message: "try again in 4.89s"
-    const errText = await response.text();
-    const match = errText.match(/try again in ([\d.]+)s/i);
-    const waitMs = match ? Math.ceil(parseFloat(match[1]) * 1000) + 500 : 6000;
-
-    if (attempt < maxRetries - 1) {
-      await new Promise((r) => setTimeout(r, waitMs));
-    } else {
-      throw new Error(`Groq API error: ${errText}`);
-    }
-  }
-
-  throw new Error("Groq API: max retries exceeded.");
-}
-
-/**
- * Sends extracted text to Groq API and returns a structured tender summary.
+ * Sends extracted text to the configured LLM (Groq or Ollama) and returns a structured tender summary.
  */
 export async function summarizeDocument(
   text: string,
   fileName: string
 ): Promise<TenderSummary> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") {
-    throw new Error("GROQ_KEY_MISSING");
-  }
+  getLLMConfig(); // throw if not configured
 
   // Truncate very long documents to avoid token limits (~12k chars ≈ ~3k tokens)
   const truncated = text.length > 12000 ? text.slice(0, 12000) + "\n\n[Document truncated for summary]" : text;
@@ -315,8 +297,7 @@ Rules:
 - Do not include any text outside the JSON.
 - Do not truncate or abbreviate content — extract all available detail.`;
 
-  const response = await groqFetch(apiKey, {
-    model: "llama-3.3-70b-versatile",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0.2,
     max_tokens: 3500,
@@ -324,7 +305,7 @@ Rules:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -367,10 +348,7 @@ export async function summarizeCompanyDocument(
   text: string,
   fileName: string
 ): Promise<TenderSummary> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") {
-    throw new Error("GROQ_KEY_MISSING");
-  }
+  getLLMConfig(); // throw if not configured
 
   // Truncate very long documents to avoid token limits
   const truncated = text.length > 12000 ? text.slice(0, 12000) + "\n\n[Document truncated for summary]" : text;
@@ -390,8 +368,7 @@ Write a thorough, free-form summary (150–300 words) that captures:
 Respond ONLY with a JSON object in this exact format (no markdown, no extra text):
 { "sections": [{ "title": "Document Summary", "content": "your full summary here" }] }`;
 
-  const response = await groqFetch(apiKey, {
-    model: "llama-3.3-70b-versatile",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0.2,
     max_tokens: 1024,
@@ -399,7 +376,7 @@ Respond ONLY with a JSON object in this exact format (no markdown, no extra text
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();
@@ -449,8 +426,7 @@ export async function checkTenderEligibility(
   tenderTitle?: string,
   companyDocSummaries?: { fileName: string; sections: SummarySection[] }[]
 ): Promise<EligibilityResult> {
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") throw new Error("GROQ_KEY_MISSING");
+  getLLMConfig(); // throw if not configured
 
   if (!tenderSummaries.length) {
     throw new Error("NO_SUMMARIES");
@@ -550,8 +526,7 @@ Rules:
 - Be concise but specific. Do not hallucinate requirements not in the tender.
 - verdict is "eligible" if all checks pass, "partial" if some pass, "not-eligible" if none pass, "unknown" if no eligibility criteria found.`;
 
-  const response = await groqFetch(apiKey, {
-    model: "llama-3.3-70b-versatile",
+  const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
     temperature: 0.2,
     max_tokens: 3000,
@@ -559,7 +534,7 @@ Rules:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`Groq API error: ${err}`);
+    throw new Error(`LLM API error: ${err}`);
   }
 
   const data = await response.json();

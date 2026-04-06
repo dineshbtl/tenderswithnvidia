@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { supabase } from "../supabaseClient";
-import { extractDocumentText, summarizeDocument, checkTenderEligibility, type SummarySection, type EligibilityResult } from "../lib/groqSummarize";
+import { supabase } from "../supabaseClient"; 
+
+import { extractDocumentText, extractDocumentTextFromBuffer, summarizeDocument, checkTenderEligibility, type SummarySection, type EligibilityResult, extractTextWithDocling } from "../lib/groqSummarize";
+import { getLLMDebugInfo, isOllamaEnabled } from "../lib/llmClient";
 
 interface Document {
   id: string;
@@ -51,597 +53,205 @@ interface CompanyProfile {
   equipment_available?: boolean;
 }
 
+const verdictFromChecks = (checks: { pass: boolean }[]): EligibilityResult["verdict"] => {
+  if (!checks.length) return "unknown";
+  const passed = checks.filter((c) => c.pass).length;
+  if (passed === checks.length) return "eligible";
+  if (passed === 0) return "not-eligible";
+  return "partial";
+};
+
 const styles = `
-  @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
   .td-root {
-    font-family: 'DM Sans', sans-serif;
+    font-family: 'IBM Plex Sans', -apple-system, sans-serif;
     min-height: 100vh;
-    background: #f5f7fa;
+    background: #f1f5f9;
     color: #1e293b;
-    padding: 40px 24px 80px;
+    padding: 0 0 80px;
   }
 
-  .td-container {
-    max-width: 900px;
-    margin: 0 auto;
-  }
+  .td-container { max-width: 960px; margin: 0 auto; padding: 0 24px; }
 
-  /* Back button */
   .td-back {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    font-weight: 500;
-    color: #64748b;
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding: 0;
-    margin-bottom: 28px;
-    transition: color 0.15s;
-    font-family: 'DM Sans', sans-serif;
+    display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500;
+    color: #64748b; background: none; border: none; cursor: pointer; padding: 12px 0 24px;
+    font-family: inherit; transition: color 0.15s;
   }
-  .td-back:hover { color: #0284c7; }
+  .td-back:hover { color: #0369a1; }
 
-  /* Hero card */
+  /* Hero — corporate header */
   .td-hero {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 32px 36px;
-    margin-bottom: 24px;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.04);
+    background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+    color: #f8fafc;
+    padding: 32px 36px 36px;
+    margin: 0 -24px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
   }
 
-  .td-hero-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 20px;
-    flex-wrap: wrap;
-  }
+  .td-hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 
   .td-ref {
-    font-family: 'DM Mono', 'Courier New', monospace;
-    font-size: 12px;
-    color: #64748b;
-    background: #f1f5f9;
-    border-radius: 4px;
-    padding: 4px 9px;
-    display: inline-block;
-    margin-bottom: 10px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; letter-spacing: 0.08em; color: #94a3b8;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    padding: 4px 10px; border-radius: 4px; display: inline-block; margin-bottom: 12px;
   }
 
-  .td-title {
-    font-family: 'DM Serif Display', serif;
-    font-size: 30px;
-    color: #0f172a;
-    line-height: 1.2;
-    margin-bottom: 10px;
-  }
+  .td-title { font-size: 22px; font-weight: 700; line-height: 1.3; color: #f8fafc; margin-bottom: 12px; letter-spacing: -0.02em; }
 
-  .td-meta {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-
-  .td-meta-item {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 13px;
-    color: #64748b;
-  }
-
-  .td-meta-item svg { flex-shrink: 0; }
+  .td-meta { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; font-size: 13px; color: #94a3b8; }
+  .td-meta-item { display: flex; align-items: center; gap: 6px; }
+  .td-meta-item svg { flex-shrink: 0; opacity: 0.8; }
 
   .td-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    padding: 5px 11px;
-    border-radius: 999px;
-    white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600;
+    letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 12px; border-radius: 4px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
   }
-
-  .td-status::before {
-    content: '';
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-
-  .td-status-active    { background: #dcfce7; color: #16a34a; }
-  .td-status-closed    { background: #fee2e2; color: #dc2626; }
-  .td-status-draft     { background: #f1f5f9; color: #64748b; }
-  .td-status-pending   { background: #fef9c3; color: #ca8a04; }
-  .td-status-cancelled { background: #fde8d8; color: #ea580c; }
-  .td-status-default   { background: #f1f5f9; color: #64748b; }
+  .td-status::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .td-status-active    { color: #86efac; }
+  .td-status-closed     { color: #fca5a5; }
+  .td-status-draft      { color: #94a3b8; }
+  .td-status-pending    { color: #fde047; }
+  .td-status-cancelled  { color: #fdba74; }
+  .td-status-default    { color: #94a3b8; }
 
   /* KPI strip */
   .td-kpis {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 1px;
-    background: #e2e8f0;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    overflow: hidden;
-    margin-bottom: 24px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
+    background: #cbd5e1; border-radius: 6px; overflow: hidden; margin-bottom: 24px;
   }
+  @media (max-width: 640px) { .td-kpis { grid-template-columns: repeat(2, 1fr); } }
 
-  .td-kpi {
-    background: #ffffff;
-    padding: 20px 22px;
-  }
+  .td-kpi { background: #fff; padding: 18px 20px; border: 1px solid #e2e8f0; }
+  .td-kpi-label { font-size: 10px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #64748b; margin-bottom: 6px; }
+  .td-kpi-value-sm { font-size: 15px; font-weight: 700; color: #0f172a; }
+  .td-kpi-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .td-kpi-danger .td-kpi-value-sm { color: #dc2626; }
 
-  .td-kpi-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: #94a3b8;
-    margin-bottom: 6px;
-  }
-
-  .td-kpi-value {
-    font-size: 20px;
-    font-weight: 600;
-    color: #0f172a;
-    line-height: 1.1;
-  }
-
-  .td-kpi-value-sm {
-    font-size: 15px;
-    font-weight: 600;
-    color: #0f172a;
-  }
-
-  .td-kpi-sub {
-    font-size: 11px;
-    color: #94a3b8;
-    margin-top: 2px;
-  }
-
-  .td-kpi-danger .td-kpi-value { color: #dc2626; }
-  .td-kpi-warn .td-kpi-value   { color: #d97706; }
-
-  /* Section cards */
+  /* Cards */
   .td-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    overflow: hidden;
-    margin-bottom: 20px;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.03);
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;
+    margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
   }
 
   .td-card-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 16px 24px;
-    border-bottom: 1px solid #f1f5f9;
-    background: #f8fafc;
+    display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+    border-bottom: 1px solid #e2e8f0; background: #f8fafc;
   }
 
   .td-card-icon {
-    width: 30px;
-    height: 30px;
-    border-radius: 7px;
-    background: rgba(2,132,199,0.08);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
+    width: 28px; height: 28px; border-radius: 4px; background: #0f172a;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
+  .td-card-icon svg { stroke: #f8fafc; }
 
-  .td-card-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #374151;
-    letter-spacing: 0.01em;
+  .td-card-title { font-size: 12px; font-weight: 600; color: #334155; letter-spacing: 0.03em; }
+
+  .td-card-body { padding: 20px 24px; }
+
+  .td-prose { font-size: 14px; color: #475569; line-height: 1.7; white-space: pre-wrap; }
+
+  .td-info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 24px; }
+  .td-info-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 4px; }
+  .td-info-value { font-size: 14px; font-weight: 500; color: #0f172a; }
+
+  /* Eligibility verdict — prominent corporate block */
+  .td-eligibility-verdict {
+    display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start;
+    padding: 20px 24px; border-radius: 6px; margin-bottom: 16px; border: 1px solid;
   }
+  .td-eligibility-verdict.eligible       { background: #f0fdf4; border-color: #bbf7d0; }
+  .td-eligibility-verdict.partial       { background: #fffbeb; border-color: #fde68a; }
+  .td-eligibility-verdict.not-eligible   { background: #fef2f2; border-color: #fecaca; }
+  .td-eligibility-verdict.unknown        { background: #f8fafc; border-color: #e2e8f0; }
 
-  .td-card-body {
-    padding: 22px 24px;
+  .td-eligibility-badge {
+    font-size: 13px; font-weight: 700; padding: 8px 14px; border-radius: 4px;
+    white-space: nowrap; text-align: center;
   }
+  .td-eligibility-badge.eligible       { background: #16a34a; color: #fff; }
+  .td-eligibility-badge.partial        { background: #ca8a04; color: #fff; }
+  .td-eligibility-badge.not-eligible   { background: #dc2626; color: #fff; }
+  .td-eligibility-badge.unknown        { background: #64748b; color: #fff; }
 
-  .td-prose {
-    font-size: 14px;
-    color: #475569;
-    line-height: 1.75;
-    white-space: pre-wrap;
+  .td-eligibility-summary { font-size: 13px; color: #475569; line-height: 1.6; }
+
+  .td-eligibility-criteria { display: flex; flex-direction: column; gap: 8px; }
+  .td-criterion-row {
+    display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: start;
+    padding: 12px 14px; border-radius: 4px; border: 1px solid #e2e8f0; font-size: 13px;
   }
-
-  /* Info grid */
-  .td-info-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px 32px;
-  }
-
-  .td-info-item {}
-
-  .td-info-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #94a3b8;
-    margin-bottom: 4px;
-  }
-
-  .td-info-value {
-    font-size: 14px;
-    font-weight: 500;
-    color: #0f172a;
-  }
+  .td-criterion-row.pass { background: #f0fdf4; border-color: #bbf7d0; }
+  .td-criterion-row.fail { background: #fef2f2; border-color: #fecaca; }
 
   /* Documents */
-  .td-doc-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .td-doc-entry {
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    overflow: hidden;
-    background: #ffffff;
-    transition: border-color 0.15s, box-shadow 0.15s;
-  }
-
-  .td-doc-entry:has(.td-doc-preview-panel) {
-    border-color: #bae6fd;
-    box-shadow: 0 2px 12px rgba(2,132,199,0.08);
-  }
-
-  .td-doc-item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 13px 16px;
-    background: #f8fafc;
-  }
-
-  .td-doc-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: rgba(2,132,199,0.08);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .td-doc-name {
-    flex: 1;
-    font-size: 13px;
-    font-weight: 500;
-    color: #0f172a;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .td-doc-ext {
-    font-family: 'DM Mono', monospace;
-    font-size: 10px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(2,132,199,0.08);
-    color: #0284c7;
-    flex-shrink: 0;
-    margin-right: 4px;
-  }
-
-  .td-doc-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
+  .td-doc-list { display: flex; flex-direction: column; gap: 10px; }
+  .td-doc-entry { border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; background: #fff; }
+  .td-doc-entry:has(.td-doc-preview-panel) { border-color: #94a3b8; }
+  .td-doc-item { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: #f8fafc; }
+  .td-doc-icon { width: 36px; height: 36px; border-radius: 4px; background: #e2e8f0; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .td-doc-name { flex: 1; font-size: 13px; font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .td-doc-ext { font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; background: #e2e8f0; color: #475569; }
+  .td-doc-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .td-doc-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    font-weight: 600;
-    font-family: 'DM Sans', sans-serif;
-    padding: 6px 12px;
-    border-radius: 6px;
-    border: 1px solid #e2e8f0;
-    background: #ffffff;
-    color: #64748b;
-    cursor: pointer;
-    text-decoration: none;
-    transition: all 0.12s;
-    white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; font-family: inherit;
+    padding: 6px 12px; border-radius: 4px; border: 1px solid #cbd5e1; background: #fff; color: #475569;
+    cursor: pointer; text-decoration: none; transition: all 0.12s; white-space: nowrap;
   }
+  .td-doc-btn:hover { background: #f1f5f9; border-color: #94a3b8; color: #0f172a; }
+  .td-doc-btn-preview { background: #0f172a; border-color: #0f172a; color: #fff; }
+  .td-doc-btn-preview:hover { background: #1e293b; }
+  .td-doc-btn-preview.active { background: #0369a1; border-color: #0369a1; }
+  .td-doc-btn-summarize { background: #0f172a; border-color: #0f172a; color: #fff; }
+  .td-doc-btn-summarize:hover { background: #1e293b; }
+  .td-doc-btn-summarize.active { background: #0369a1; border-color: #0369a1; }
+  .td-doc-btn-summarize.loading { opacity: 0.7; cursor: wait; pointer-events: none; }
 
-  .td-doc-btn:hover {
-    background: #f0f9ff;
-    border-color: #bae6fd;
-    color: #0284c7;
-  }
+  .td-doc-preview-panel { border-top: 1px solid #e2e8f0; background: #0f172a; }
+  .td-doc-preview-iframe { width: 100%; height: 560px; border: none; display: block; }
+  .td-doc-preview-img { display: block; max-width: 100%; max-height: 560px; margin: 0 auto; object-fit: contain; padding: 16px; }
+  .td-doc-preview-unsupported { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 48px; color: #94a3b8; text-align: center; }
+  .td-no-docs { text-align: center; padding: 32px; color: #64748b; font-size: 14px; }
 
-  .td-doc-btn-preview {
-    background: rgba(2,132,199,0.06);
-    border-color: rgba(2,132,199,0.2);
-    color: #0284c7;
-  }
-
-  .td-doc-btn-preview:hover {
-    background: rgba(2,132,199,0.14);
-    border-color: #0284c7;
-  }
-
-  .td-doc-btn-preview.active {
-    background: #0284c7;
-    border-color: #0284c7;
-    color: #ffffff;
-  }
-
-  .td-doc-btn-preview.active:hover {
-    background: #0369a1;
-  }
-
-  /* Inline preview panel */
-  .td-doc-preview-panel {
-    border-top: 1px solid #e2e8f0;
-    background: #0f172a;
-    animation: previewSlide 0.2s ease;
-  }
-
-  @keyframes previewSlide {
-    from { opacity: 0; transform: translateY(-6px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-
-  .td-doc-preview-iframe {
-    width: 100%;
-    height: 600px;
-    border: none;
-    display: block;
-  }
-
-  .td-doc-preview-img {
-    display: block;
-    max-width: 100%;
-    max-height: 600px;
-    margin: 0 auto;
-    object-fit: contain;
-    padding: 16px;
-  }
-
-  .td-doc-preview-unsupported {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 48px 24px;
-    color: #94a3b8;
-    text-align: center;
-  }
-
-  .td-doc-preview-unsupported svg { opacity: 0.4; }
-
-  .td-doc-preview-unsupported p {
-    font-size: 13px;
-    color: #64748b;
-    margin: 0;
-  }
-
-  .td-no-docs {
-    text-align: center;
-    padding: 32px;
-    color: #94a3b8;
-    font-size: 14px;
-  }
-
-  /* ── AI Summary Panel ─────────────────────────────────── */
-  .td-summary-panel {
-    border-top: 1px solid #e2e8f0;
-    background: linear-gradient(135deg, #f8fafc 0%, #f0f7ff 100%);
-    animation: previewSlide 0.22s ease;
-    padding: 22px 24px 24px;
-  }
-
-  .td-summary-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-
-  .td-summary-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: rgba(2,132,199,0.1);
-    border: 1px solid rgba(2,132,199,0.2);
-    color: #0284c7;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    padding: 3px 9px;
-    border-radius: 999px;
-  }
-
-  .td-summary-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #0f172a;
-    flex: 1;
-  }
-
-  .td-summary-model {
-    font-size: 10px;
-    color: #94a3b8;
-    font-style: italic;
-  }
-
-  .td-summary-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  @media (max-width: 700px) {
-    .td-summary-grid { grid-template-columns: 1fr; }
-  }
-
-  .td-summary-section {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 14px 16px;
-    position: relative;
-  }
-
-  .td-summary-section-title {
-    font-size: 11px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: #0284c7;
-    margin-bottom: 14px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
+  .td-summary-panel { border-top: 1px solid #e2e8f0; background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%); padding: 24px 28px 28px; }
+  .td-summary-header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  .td-summary-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: #0369a1; background: #e0f2fe; padding: 5px 12px; border-radius: 4px; border: 1px solid #bae6fd; }
+  .td-summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 700px) { .td-summary-grid { grid-template-columns: 1fr; } }
+  .td-summary-section { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+  .td-summary-section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #0369a1; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; gap: 8px; }
+  .td-summary-section-body { font-size: 14px; color: #334155; line-height: 1.75; white-space: pre-wrap; }
   .it-synopsis-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-  .it-synopsis-item { display: flex; flex-direction: column; gap: 4px; padding: 10px; background: #f8fafc; border-radius: 8px; border: 1px solid #f1f5f9; }
-  .it-synopsis-key { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
-  .it-synopsis-val { font-size: 13px; font-weight: 600; color: #1e293b; line-height: 1.4; }
-  .it-synopsis-val.highlight { color: #0284c7; font-size: 15px; font-weight: 800; }
+  .it-synopsis-item { padding: 12px 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .it-synopsis-key { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; }
+  .it-synopsis-val { font-size: 14px; font-weight: 600; color: #0f172a; line-height: 1.4; }
+  .it-synopsis-val.highlight { color: #0369a1; font-size: 15px; font-weight: 700; }
+  .it-date-row { display: flex; justify-content: space-between; padding: 8px 12px; background: #fff; border: 1px solid #e2e8f0; border-radius: 4px; margin-bottom: 6px; }
+  .it-date-event { font-size: 12px; font-weight: 600; color: #334155; }
+  .it-date-val { font-size: 12px; font-weight: 600; color: #0369a1; }
+  .it-bullet-list { list-style: none; }
+  .it-bullet-item { display: flex; gap: 8px; padding: 6px 0; font-size: 13px; color: #475569; line-height: 1.5; }
+  .it-bullet-dot { color: #0369a1; font-weight: 700; }
 
-  .it-date-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 12px; background: #f0f9ff; border-radius: 6px; border: 1px solid #e0f2fe; }
-  .it-date-event { flex: 1; font-size: 12.5px; font-weight: 600; color: #0369a1; }
-  .it-date-val { font-size: 12.5px; font-weight: 700; color: #0284c7; background: #fff; padding: 1px 6px; border-radius: 4px; border: 1px solid #e0f2fe; }
+  .td-summary-loading { display: flex; align-items: center; gap: 10px; padding: 12px 0; color: #64748b; font-size: 13px; }
+  .td-summary-spinner { width: 16px; height: 16px; border: 2px solid #e2e8f0; border-top-color: #0369a1; border-radius: 50%; animation: td-spin 0.7s linear infinite; flex-shrink: 0; }
+  @keyframes td-spin { to { transform: rotate(360deg); } }
+  .td-summary-error { display: flex; gap: 10px; padding: 12px 16px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 4px; color: #dc2626; font-size: 13px; }
 
-  .it-bullet-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
-  .it-bullet-item { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.6; color: #374151; }
-  .it-bullet-dot { color: #0284c7; font-weight: 900; }
+  .td-loading { display: flex; flex-direction: column; gap: 16px; }
+  .td-skel { background: linear-gradient(90deg, #e2e8f0 25%, #cbd5e1 50%, #e2e8f0 75%); background-size: 200% 100%; border-radius: 6px; animation: td-shimmer 1.4s infinite; }
+  @keyframes td-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
-  .td-summary-section-body {
-    font-size: 13.5px;
-    color: #374151;
-    line-height: 1.7;
-    white-space: pre-wrap;
-  }
-
-  .td-summary-loading {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 0;
-    color: #64748b;
-    font-size: 13px;
-  }
-
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-
-  .td-summary-spinner {
-    width: 16px; height: 16px;
-    border: 2px solid #e2e8f0;
-    border-top-color: #0284c7;
-    border-radius: 50%;
-    animation: spin 0.7s linear infinite;
-    flex-shrink: 0;
-  }
-
-  .td-summary-error {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 12px 16px;
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    border-radius: 8px;
-    color: #dc2626;
-    font-size: 13px;
-    line-height: 1.5;
-  }
-
-  .td-summary-error svg { flex-shrink: 0; margin-top: 1px; }
-
-  .td-doc-btn-summarize {
-    background: rgba(109,40,217,0.06);
-    border-color: rgba(109,40,217,0.2);
-    color: #7c3aed;
-  }
-
-  .td-doc-btn-summarize:hover {
-    background: rgba(109,40,217,0.14);
-    border-color: #7c3aed;
-    color: #7c3aed;
-  }
-
-  .td-doc-btn-summarize.active {
-    background: #7c3aed;
-    border-color: #7c3aed;
-    color: #ffffff;
-  }
-
-  .td-doc-btn-summarize.active:hover { background: #6d28d9; }
-
-  .td-doc-btn-summarize.loading {
-    background: rgba(109,40,217,0.08);
-    border-color: rgba(109,40,217,0.2);
-    color: #7c3aed;
-    cursor: wait;
-    pointer-events: none;
-  }
-
-  /* Loading / skeleton */
-  .td-loading {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .td-skel {
-    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-    background-size: 200% 100%;
-    border-radius: 8px;
-    animation: shimmer 1.4s infinite;
-  }
-
-  @keyframes shimmer {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
-  }
-
-  @media (max-width: 600px) {
-    .td-hero { padding: 24px 20px; }
-    .td-title { font-size: 22px; }
+  @media (max-width: 640px) {
+    .td-hero { padding: 24px 20px; margin: 0 -24px 20px; }
+    .td-title { font-size: 18px; }
     .td-info-grid { grid-template-columns: 1fr; }
-    .td-card-body { padding: 18px 16px; }
+    .td-card-body { padding: 16px 20px; }
   }
 `;
 
@@ -862,47 +472,270 @@ const TenderDetails = () => {
   const [loading, setLoading] = useState(true);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, SummaryState>>({});
+  const llmDebug = (() => {
+    try {
+      return getLLMDebugInfo();
+    } catch {
+      return null;
+    }
+  })();
+
+  const [docStructures, setDocStructures] = useState<Record<string, {
+  tables: Array<{ caption: string; data: string[][] }>;
+  pages: number;
+}>>({});
+
+// You're calling setOcrProgress but never defined the state:
+const [ocrProgress, setOcrProgress] = useState<number>(0); // ← ADD THIS
 
   const togglePreview = (docId: string) =>
     setPreviewDocId((prev) => (prev === docId ? null : docId));
 
-  const runSummarize = async (doc: { id: string; file_name: string; public_url: string }, force = false) => {
-    const current = summaries[doc.id];
+  // const runSummarize = async (doc: { id: string; file_name: string; public_url: string }, force = false) => {
+  //   const current = summaries[doc.id];
 
-    // If already done and not forcing a re-generate → toggle off
-    if (!force && current?.status === "done") {
-      setSummaries((prev) => ({ ...prev, [doc.id]: { status: "idle" } }));
-      return;
+  //   // If already done and not forcing a re-generate → toggle off
+  //   if (!force && current?.status === "done") {
+  //     setSummaries((prev) => ({ ...prev, [doc.id]: { status: "idle" } }));
+  //     return;
+  //   }
+  //   // Don't restart if already loading
+  //   if (current?.status === "loading") return;
+
+  //   setSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
+  //   try {
+
+
+
+  //     const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+  //     if (match) {
+  //       const [, bucket, path] = match;
+  //       const { data, error } = await supabase.storage.from(bucket).download(decodeURIComponent(path));
+  //       if (!error && data) {
+  //         const ab = await data.arrayBuffer();
+  //         const blob = new Blob([ab], { type: 'application/pdf' });
+  //         const file = new File([blob], doc.file_name, { type: 'application/pdf' });
+          
+  //         // Use Docling for complex document understanding
+  //         const result = await extractTextWithDocling(file, (progress) => {
+  //           setOcrProgress(progress);
+  //         });
+          
+  //         text = result.text;
+  //         structure = { tables: result.tables, pages: result.pages };
+  //         setDocStructure(structure);
+  //       } else throw error;
+  //     }
+
+
+  //     let text: string;
+  //     try {
+  //       text = await extractDocumentText(doc.public_url, doc.file_name);
+  //     } catch (fetchErr) {
+  //       const msg = fetchErr instanceof Error ? fetchErr.message : "";
+  //       if (msg.includes("Failed to fetch") && doc.public_url.includes("/storage/v1/object/public/")) {
+  //         const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+  //         if (match) {
+  //           const [, bucket, path] = match;
+  //           const { data, error } = await supabase.storage.from(bucket).download(decodeURIComponent(path));
+  //           if (!error && data) {
+  //             const ab = await data.arrayBuffer();
+  //             text = await extractDocumentTextFromBuffer(ab, doc.file_name);
+  //           } else throw fetchErr;
+  //         } else throw fetchErr;
+  //       } else throw fetchErr;
+  //     }
+  //     if (!text.trim()) throw new Error("No extractable text found in this document (it may be a scanned image or empty).");
+  //     const result = await summarizeDocument(text, doc.file_name);
+
+  //     // Persist to Supabase so it won't be re-generated next time
+  //     await supabase
+  //       .from("tender_documents")
+  //       .update({
+  //         ai_summary: { sections: result.sections },
+  //         ai_summary_at: new Date().toISOString(),
+  //       })
+  //       .eq("id", doc.id);
+
+  //     setSummaries((prev) => ({ ...prev, [doc.id]: { status: "done", sections: result.sections, cached: false } }));
+  //   } catch (err: unknown) {
+  //     const msg =
+  //       err instanceof Error && err.message === "GROQ_KEY_MISSING"
+  //         ? "LLM not configured. Set VITE_GROQ_API_KEY in .env for Groq, or VITE_USE_OLLAMA=true for local Ollama, then restart the dev server."
+  //         : err instanceof Error
+  //         ? err.message
+  //         : "Failed to summarize document.";
+  //     setSummaries((prev) => ({ ...prev, [doc.id]: { status: "error", message: msg } }));
+  //   }
+  // };
+
+
+const runSummarize = async (
+  doc: { id: string; file_name: string; public_url: string },
+  force = false
+) => {
+  const current = summaries[doc.id];
+
+  // ── Early returns ─────────────────────────────────────
+  if (!force && current?.status === "done") {
+    setSummaries((prev) => ({ ...prev, [doc.id]: { status: "idle" } }));
+    return;
+  }
+  if (current?.status === "loading") return;
+
+  // ── Initialize state ──────────────────────────────────
+  setSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
+  setOcrProgress(0);
+  setDocStructures(prev => ({ ...prev, [doc.id]: null }));  // ✅ Reset THIS doc only
+
+  // ── Variables ─────────────────────────────────────────
+  let extractedText: string = "";
+  const isPdf = doc.file_name.toLowerCase().endsWith('.pdf');
+
+  try {
+    // ═══════════════════════════════════════════════════
+    // STEP 1: Try Docling first (for complex/scanned PDFs)
+    // ═══════════════════════════════════════════════════
+    if (isPdf) {
+      const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+      
+      if (match) {
+        const [, bucket, path] = match;
+        const { data, error } = await supabase.storage
+          .from(bucket)
+          .download(decodeURIComponent(path));
+        
+        if (!error && data) {
+          try {
+            const ab = await data.arrayBuffer();
+            const blob = new Blob([ab], { type: 'application/pdf' });
+            const file = new File([blob], doc.file_name, { type: 'application/pdf' });
+            
+            // Call Docling API with progress callback
+            const doclingResult = await extractTextWithDocling(file, (progress) => {
+              setOcrProgress(progress);
+            });
+            
+            extractedText = doclingResult.text;
+            
+            // ✅ Update state with THIS doc's structure (using functional update)
+            setDocStructures(prev => ({
+              ...prev,
+              [doc.id]: { 
+                tables: doclingResult.tables, 
+                pages: doclingResult.pages 
+              }
+            }));
+            
+            console.log(`✓ Docling extracted ${extractedText.length} chars from ${doc.file_name}`);
+          } catch (doclingErr) {
+            console.warn('⚠ Docling failed, falling back to standard extraction:', doclingErr);
+            // Continue to fallback below
+          }
+        }
+      }
     }
-    // Don't restart if already loading
-    if (current?.status === "loading") return;
 
-    setSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
-    try {
-      const text = await extractDocumentText(doc.public_url, doc.file_name);
-      if (!text.trim()) throw new Error("No extractable text found in this document (it may be a scanned image or empty).");
-      const result = await summarizeDocument(text, doc.file_name);
-
-      // Persist to Supabase so it won't be re-generated next time
-      await supabase
-        .from("tender_documents")
-        .update({
-          ai_summary: { sections: result.sections },
-          ai_summary_at: new Date().toISOString(),
-        })
-        .eq("id", doc.id);
-
-      setSummaries((prev) => ({ ...prev, [doc.id]: { status: "done", sections: result.sections, cached: false } }));
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error && err.message === "GROQ_KEY_MISSING"
-          ? "Groq API key not configured. Please set VITE_GROQ_API_KEY in your .env file and restart the dev server."
-          : err instanceof Error
-          ? err.message
-          : "Failed to summarize document.";
-      setSummaries((prev) => ({ ...prev, [doc.id]: { status: "error", message: msg } }));
+    // ═══════════════════════════════════════════════════
+    // STEP 2: Fallback to standard extraction if needed
+    // ═══════════════════════════════════════════════════
+    if (!extractedText.trim()) {
+      try {
+        extractedText = await extractDocumentText(doc.public_url, doc.file_name);
+      } catch (fetchErr) {
+        const msg = fetchErr instanceof Error ? fetchErr.message : "";
+        
+        if (msg.includes("Failed to fetch") && doc.public_url.includes("/storage/v1/object/public/")) {
+          const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+          if (match) {
+            const [, bucket, path] = match;
+            const { data, error } = await supabase.storage
+              .from(bucket)
+              .download(decodeURIComponent(path));
+            
+            if (!error && data) {
+              const ab = await data.arrayBuffer();
+              extractedText = await extractDocumentTextFromBuffer(ab, doc.file_name, (p) => {
+                // Map buffer extraction progress to 0-100
+                setOcrProgress(Math.min(99, 10 + Math.round(p * 0.9)));
+              });
+            } else {
+              throw fetchErr;
+            }
+          } else {
+            throw fetchErr;
+          }
+        } else {
+          throw fetchErr;
+        }
+      }
     }
-  };
+
+    // ═══════════════════════════════════════════════════
+    // STEP 3: Validate extracted text
+    // ═══════════════════════════════════════════════════
+    if (!extractedText.trim()) {
+      throw new Error(
+        "No extractable text found in this document. " +
+        "It may be a scanned image without OCR, password-protected, or empty."
+      );
+    }
+
+    // ═══════════════════════════════════════════════════
+    // STEP 4: Generate AI summary from extracted text
+    // ═══════════════════════════════════════════════════
+    const summaryResult = await summarizeDocument(extractedText, doc.file_name);
+
+    // ═══════════════════════════════════════════════════
+    // STEP 5: Persist to Supabase
+    // ═══════════════════════════════════════════════════
+    const { error: updateError } = await supabase
+      .from("tender_documents")
+      .update({
+        ai_summary: { sections: summaryResult.sections },
+        ai_summary_at: new Date().toISOString(),
+      })
+      .eq("id", doc.id);
+
+    if (updateError) {
+      console.warn('⚠ Failed to persist summary to Supabase:', updateError);
+    }
+
+    // ═══════════════════════════════════════════════════
+    // STEP 6: Update UI state
+    // ═══════════════════════════════════════════════════
+    setSummaries((prev) => ({
+      ...prev,
+      [doc.id]: { 
+        status: "done", 
+        sections: summaryResult.sections, 
+        cached: false 
+      }
+    }));
+
+  } catch (err: unknown) {
+    console.error('❌ Summarization failed for', doc.file_name, err);
+    
+    let errorMsg = "Failed to summarize document.";
+    
+    if (err instanceof Error) {
+      if (err.message === "GROQ_KEY_MISSING") {
+        errorMsg = "LLM not configured. Set VITE_GROQ_API_KEY in .env for Groq, or VITE_USE_OLLAMA=true for local Ollama, then restart the dev server.";
+      } else if (err.message?.includes("UNSUPPORTED_TYPE")) {
+        errorMsg = `Unsupported file format. Please convert to PDF, DOCX, or XLSX.`;
+      } else if (err.message?.includes("No extractable text")) {
+        errorMsg = err.message;
+      } else {
+        errorMsg = err.message;
+      }
+    }
+    
+    setSummaries((prev) => ({
+      ...prev,
+      [doc.id]: { status: "error", message: errorMsg }
+    }));
+  }
+};
 
   const [eligibility, setEligibility] = useState<
     | { status: "idle" }
@@ -921,6 +754,7 @@ const TenderDetails = () => {
   const handleCheckEligibility = async (force = false) => {
     if (!company || !company.company_name) return;
     if (!force && eligibility.status === "done") {
+      // "Re-check" = hide results (toggle off). User can click "Check Eligibility with AI" to run again.
       setEligibility({ status: "idle" });
       return;
     }
@@ -936,6 +770,29 @@ const TenderDetails = () => {
           sections: (v as { status: "done"; sections: SummarySection[] }).sections,
         };
       });
+
+    // Add explicit structured tender criteria so local models don't miss them.
+    const explicitCriteriaLines: string[] = [];
+    if (tender?.eligibility_criteria?.trim()) {
+      explicitCriteriaLines.push(`Eligibility Text: ${tender.eligibility_criteria.trim()}`);
+    }
+    if (tender?.required_turnover) {
+      explicitCriteriaLines.push(`Required Turnover (INR): ${tender.required_turnover}`);
+    }
+    if (tender?.required_experience_years) {
+      explicitCriteriaLines.push(`Required Experience (years): ${tender.required_experience_years}`);
+    }
+    if (explicitCriteriaLines.length) {
+      summarized.push({
+        fileName: "Tender Master Record",
+        sections: [
+          {
+            title: "Eligibility & Requirements",
+            content: explicitCriteriaLines.join("\n"),
+          },
+        ],
+      });
+    }
 
     if (!summarized.length) {
       setEligibility({ status: "error", message: "Please summarize at least one tender document first, then check eligibility." });
@@ -957,17 +814,52 @@ const TenderDetails = () => {
         companyDocSummaries
       );
 
+      // Local-model safety net: if AI returns unknown/empty despite known criteria, do deterministic checks.
+      let finalResult = result;
+      if (result.checks.length === 0 && explicitCriteriaLines.length) {
+        const checks: EligibilityResult["checks"] = [];
+        if (tender?.required_turnover) {
+          const yours = Number(company?.avg_annual_turnover ?? 0);
+          const required = Number(tender.required_turnover);
+          checks.push({
+            criterion: "Annual Turnover",
+            required: `>= ₹${required.toLocaleString("en-IN")}`,
+            yours: yours ? `₹${yours.toLocaleString("en-IN")}` : "Not provided",
+            pass: !!yours && yours >= required,
+            note: "Deterministic fallback check from tender master fields.",
+          });
+        }
+        if (tender?.required_experience_years) {
+          const yours = Number(company?.experience_years ?? 0);
+          const required = Number(tender.required_experience_years);
+          checks.push({
+            criterion: "Experience",
+            required: `>= ${required} years`,
+            yours: yours ? `${yours} years` : "Not provided",
+            pass: !!yours && yours >= required,
+            note: "Deterministic fallback check from tender master fields.",
+          });
+        }
+        if (checks.length) {
+          finalResult = {
+            verdict: verdictFromChecks(checks),
+            summary: "Eligibility derived from tender master criteria and company profile fields.",
+            checks,
+          };
+        }
+      }
+
       // Persist to Supabase
       await supabase
         .from("tenders")
-        .update({ ai_eligibility: result })
+        .update({ ai_eligibility: finalResult })
         .eq("id", id);
 
-      setEligibility({ status: "done", result });
+      setEligibility({ status: "done", result: finalResult });
     } catch (err: unknown) {
       let msg = "Eligibility check failed.";
       if (err instanceof Error) {
-        if (err.message === "GROQ_KEY_MISSING") msg = "Groq API key not configured. Set VITE_GROQ_API_KEY in your .env file.";
+        if (err.message === "GROQ_KEY_MISSING") msg = "LLM not configured. Set VITE_GROQ_API_KEY for Groq or VITE_USE_OLLAMA=true for local Ollama in .env.";
         else msg = err.message;
       }
       setEligibility({ status: "error", message: msg });
@@ -1041,6 +933,73 @@ const TenderDetails = () => {
       </div>
     </>
   );
+
+
+  // New component for displaying extracted tables
+const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string[][] }> }) => {
+  if (!tables || tables.length === 0) return null;
+
+  return (
+    <div className="td-summary-panel">
+      <div className="td-summary-header">
+        <div className="td-summary-badge">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/>
+          </svg>
+          Extracted Tables
+        </div>
+      </div>
+      
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {tables.map((table, idx) => (
+          <div key={idx} style={{ 
+            background: '#fff', 
+            border: '1px solid #e2e8f0', 
+            borderRadius: 8, 
+            overflow: 'hidden' 
+          }}>
+            {table.caption && (
+              <div style={{ 
+                padding: '12px 16px', 
+                background: '#f8fafc', 
+                borderBottom: '1px solid #e2e8f0',
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#334155'
+              }}>
+                {table.caption}
+              </div>
+            )}
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <tbody>
+                  {table.data.map((row, rowIdx) => (
+                    <tr key={rowIdx}>
+                      {row.map((cell, cellIdx) => (
+                        <td 
+                          key={cellIdx} 
+                          style={{ 
+                            padding: '8px 12px', 
+                            border: '1px solid #e2e8f0',
+                            background: rowIdx === 0 ? '#f8fafc' : '#fff',
+                            fontWeight: rowIdx === 0 ? 600 : 400,
+                            color: '#475569'
+                          }}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
   if (!tender) return (
     <>
@@ -1233,7 +1192,7 @@ const TenderDetails = () => {
                   {/* Action row */}
                   <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: eligibility.status !== "idle" ? 16 : 0 }}>
                     <button
-                      onClick={() => handleCheckEligibility()}
+                      onClick={() => handleCheckEligibility(eligibility.status === "done")}
                       disabled={eligibility.status === "loading"}
                       style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 20px", borderRadius: 9, border: "none", background: eligibility.status === "done" ? "#0f172a" : "linear-gradient(135deg,#7c3aed,#0284c7)", color: "#fff", fontSize: 13, fontWeight: 700, fontFamily: "inherit", cursor: eligibility.status === "loading" ? "wait" : "pointer", opacity: eligibility.status === "loading" ? 0.7 : 1, transition: "opacity 0.15s" }}
                     >
@@ -1242,12 +1201,19 @@ const TenderDetails = () => {
                       ) : eligibility.status === "done" ? "↻ Re-check Eligibility" : "✦ Check Eligibility with AI"}
                     </button>
                     <span style={{ fontSize: 11, color: "#94a3b8", fontStyle: "italic" }}>
-                      {eligibility.status === "idle" ? "Reads from summarized tender documents" : eligibility.status === "loading" ? "Sending to Groq AI…" : ""}
+                      {eligibility.status === "idle" ? "Reads from summarized tender documents" : eligibility.status === "loading" ? (isOllamaEnabled() ? "Sending to Ollama…" : "Sending to Groq AI…") : ""}
                     </span>
                     {eligibility.status === "done" && (
                       <button onClick={() => setEligibility({ status: "idle" })} style={{ marginLeft: "auto", fontSize: 11, color: "#94a3b8", background: "none", border: "1px solid #e2e8f0", borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontFamily: "inherit" }}>Hide</button>
                     )}
                   </div>
+                  {llmDebug && (
+                    <div style={{ fontSize: 11, color: "#64748b", marginBottom: 12 }}>
+                      LLM runtime: {llmDebug.provider} / {llmDebug.model}
+                      {llmDebug.baseUrl ? ` @ ${llmDebug.baseUrl}` : ""}
+                      {llmDebug.browserHost ? ` | browser: ${llmDebug.browserHost}` : ""}
+                    </div>
+                  )}
 
                   {/* Error */}
                   {eligibility.status === "error" && (
@@ -1423,6 +1389,11 @@ const TenderDetails = () => {
                             onRegenerate={() => runSummarize(doc, true)}
                           />
                         )}
+
+                        {/* Extracted Tables (from Docling) */}
+{docStructures[doc.id]?.tables?.length > 0 && previewDocId === doc.id && (
+  <TablesPanel tables={docStructures[doc.id].tables} />
+)}
                       </div>
                     );
                   })}
