@@ -3,10 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import { v4 as uuidv4 } from "uuid";
 import { 
-  extractDocumentText, 
+  extractDocumentTextFromBuffer,
   extractTenderFields, 
   summarizeDocument,
   checkTenderEligibility,
+  type ExtractionResult,
   type ExtractedTenderFields,
   type TenderSummary,
   type EligibilityResult,
@@ -185,6 +186,70 @@ const styles = `
 
 const fmt = (b: number) => b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 
+const TablesPanel = ({ title, tables }: { title: string, tables: Array<{ caption: string; data: string[][] }> }) => {
+  if (!tables || tables.length === 0) return null;
+
+  return (
+    <div className="it-audit-card" style={{ gridColumn: "1 / -1", marginTop: 20 }}>
+      <div className="it-audit-label">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/>
+        </svg>
+        Extracted Tables: {title}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {tables.map((table, idx) => (
+          <div key={idx} style={{ 
+            background: '#fff', 
+            border: '1px solid #f1f5f9', 
+            borderRadius: 12, 
+            overflow: 'hidden' 
+          }}>
+            {table.caption && (
+              <div style={{ 
+                padding: '12px 16px', 
+                background: '#f8fafc', 
+                borderBottom: '1px solid #f1f5f9',
+                fontSize: 12,
+                fontWeight: 700,
+                color: '#64748b',
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em'
+              }}>
+                {table.caption}
+              </div>
+            )}
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <tbody>
+                  {table.data.map((row, rowIdx) => (
+                    <tr key={rowIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      {row.map((cell, cellIdx) => (
+                        <td 
+                          key={cellIdx} 
+                          style={{ 
+                            padding: '10px 14px', 
+                            borderRight: '1px solid #f1f5f9',
+                            background: rowIdx === 0 ? '#f8fafc' : '#fff',
+                            fontWeight: rowIdx === 0 ? 700 : 400,
+                            color: rowIdx === 0 ? '#1e293b' : '#475569'
+                          }}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const ImportTender: React.FC = () => {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -202,6 +267,7 @@ const ImportTender: React.FC = () => {
   const [summaryData, setSummaryData] = useState<TenderSummary | null>(null);
   const [eligibilityData, setEligibilityData] = useState<EligibilityResult | null>(null);
   const [fields, setFields] = useState<ExtractedTenderFields>(EMPTY);
+  const [docStructures, setDocStructures] = useState<Record<string, { tables: any[]; pages: number }>>({});
   
   const [company, setCompany] = useState<any>(null);
   const [companyDocs, setCompanyDocs] = useState<any[]>([]);
@@ -244,13 +310,23 @@ const ImportTender: React.FC = () => {
     
     try {
       let combinedText = "";
+      setDocStructures({}); // Reset structures
       for (const file of files) {
-        const url = URL.createObjectURL(file);
         try {
-          const text = await extractDocumentText(url, file.name);
-          combinedText += text + "\n\n";
-        } finally {
-          URL.revokeObjectURL(url);
+          const ab = await file.arrayBuffer();
+          const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
+            setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
+          });
+          combinedText += result.text + "\n\n";
+          
+          if (result.tables?.length || result.pages) {
+            setDocStructures(prev => ({
+              ...prev,
+              [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
+            }));
+          }
+        } catch (err) {
+          console.error(`Failed to extract "${file.name}":`, err);
         }
         if (combinedText.length > 20000) break;
       }
@@ -458,6 +534,11 @@ const ImportTender: React.FC = () => {
             </div>
           );
         })}
+
+        {/* OCR Tables section */}
+        {Object.entries(docStructures).map(([fileName, struct]) => (
+          <TablesPanel key={fileName} title={fileName} tables={struct.tables} />
+        ))}
       </div>
     );
   };

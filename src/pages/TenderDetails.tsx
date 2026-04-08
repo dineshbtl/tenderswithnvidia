@@ -593,82 +593,35 @@ const runSummarize = async (
   const isPdf = doc.file_name.toLowerCase().endsWith('.pdf');
 
   try {
-    // ═══════════════════════════════════════════════════
-    // STEP 1: Try Docling first (for complex/scanned PDFs)
-    // ═══════════════════════════════════════════════════
-    if (isPdf) {
-      const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
-      
-      if (match) {
-        const [, bucket, path] = match;
-        const { data, error } = await supabase.storage
-          .from(bucket)
-          .download(decodeURIComponent(path));
-        
-        if (!error && data) {
-          try {
-            const ab = await data.arrayBuffer();
-            const blob = new Blob([ab], { type: 'application/pdf' });
-            const file = new File([blob], doc.file_name, { type: 'application/pdf' });
-            
-            // Call Docling API with progress callback
-            const doclingResult = await extractTextWithDocling(file, (progress) => {
-              setOcrProgress(progress);
-            });
-            
-            extractedText = doclingResult.text;
-            
-            // ✅ Update state with THIS doc's structure (using functional update)
-            setDocStructures(prev => ({
-              ...prev,
-              [doc.id]: { 
-                tables: doclingResult.tables, 
-                pages: doclingResult.pages 
-              }
-            }));
-            
-            console.log(`✓ Docling extracted ${extractedText.length} chars from ${doc.file_name}`);
-          } catch (doclingErr) {
-            console.warn('⚠ Docling failed, falling back to standard extraction:', doclingErr);
-            // Continue to fallback below
-          }
-        }
-      }
-    }
+    // ── STEP 1: Always download buffer for smart analysis ──
+    const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
+    if (!match) throw new Error("Could not parse storage URL");
 
-    // ═══════════════════════════════════════════════════
-    // STEP 2: Fallback to standard extraction if needed
-    // ═══════════════════════════════════════════════════
-    if (!extractedText.trim()) {
-      try {
-        extractedText = await extractDocumentText(doc.public_url, doc.file_name);
-      } catch (fetchErr) {
-        const msg = fetchErr instanceof Error ? fetchErr.message : "";
-        
-        if (msg.includes("Failed to fetch") && doc.public_url.includes("/storage/v1/object/public/")) {
-          const match = doc.public_url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)$/);
-          if (match) {
-            const [, bucket, path] = match;
-            const { data, error } = await supabase.storage
-              .from(bucket)
-              .download(decodeURIComponent(path));
-            
-            if (!error && data) {
-              const ab = await data.arrayBuffer();
-              extractedText = await extractDocumentTextFromBuffer(ab, doc.file_name, (p) => {
-                // Map buffer extraction progress to 0-100
-                setOcrProgress(Math.min(99, 10 + Math.round(p * 0.9)));
-              });
-            } else {
-              throw fetchErr;
-            }
-          } else {
-            throw fetchErr;
-          }
-        } else {
-          throw fetchErr;
+    const [, bucket, path] = match;
+    const { data: blob, error: downloadError } = await supabase.storage
+      .from(bucket)
+      .download(decodeURIComponent(path));
+
+    if (downloadError || !blob) throw new Error(`Download failed: ${downloadError?.message}`);
+
+    const ab = await blob.arrayBuffer();
+
+    // ── STEP 2: Use Smart Router (Library handles Scanned vs Text detection) ──
+    const extraction = await extractDocumentTextFromBuffer(ab, doc.file_name, (progress) => {
+      setOcrProgress(progress);
+    });
+
+    extractedText = extraction.text;
+
+    // ✅ Update state with structured data if returned (e.g. from Docling)
+    if (extraction.tables || extraction.pages) {
+      setDocStructures(prev => ({
+        ...prev,
+        [doc.id]: { 
+          tables: extraction.tables || [], 
+          pages: extraction.pages || 1 
         }
-      }
+      }));
     }
 
     // ═══════════════════════════════════════════════════

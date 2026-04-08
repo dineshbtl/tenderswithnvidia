@@ -150,70 +150,107 @@ export async function extractExcelText(url: string): Promise<string> {
 // }
 
 
+export interface ExtractionResult {
+  text: string;
+  tables?: Array<{ caption: string; data: string[][] }>;
+  pages?: number;
+}
+
+/**
+ * Detects if a PDF is scanned (image-based) or a text document.
+ * Returns true if scanned, false if text-based.
+ */
+export async function isPdfScanned(arrayBuffer: ArrayBuffer): Promise<boolean> {
+  try {
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    // Check first 3 pages (or fewer if document is shorter)
+    const numPagesToCheck = Math.min(pdf.numPages, 3);
+    let totalTextChars = 0;
+
+    for (let i = 1; i <= numPagesToCheck; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      totalTextChars += content.items.reduce((acc, item) => acc + (("str" in item) ? item.str.length : 0), 0);
+    }
+
+    const avgChars = totalTextChars / numPagesToCheck;
+    console.log(`[PDF Detection] "${numPagesToCheck}" pages checked. Avg chars/page: ${avgChars.toFixed(0)}`);
+    
+    // Threshold: 100 characters per page. Digitally created PDFs usually have thousands.
+    return avgChars < 100;
+  } catch (err) {
+    console.warn("[PDF Detection] Failed to analyze PDF, assuming scanned:", err);
+    return true; 
+  }
+}
+
 /**
  * Extracts document text from binary data with intelligent routing:
- * - PDFs: Try Docling first (complex layouts/scanned), fallback to pdfjs
- * - DOCX/DOC/XLSX: Use existing extractors
+ * - PDFs: Detect if scanned vs text. Route to Docling (OCR) or pdfjs (Extraction).
+ * - DOCX/DOC/XLSX: Use existing extractors.
  * 
  * @param arrayBuffer - Raw file bytes
- * @param fileName - Original filename (for extension detection)
- * @param onProgress - Optional callback for OCR progress (0-100)
+ * @param fileName - Original filename
+ * @param onProgress - Optional callback for progress (0-100)
  * @returns Promise<string> - Extracted text content
  */
 export async function extractDocumentTextFromBuffer(
   arrayBuffer: ArrayBuffer,
   fileName: string,
   onProgress?: (progress: number) => void
-): Promise<string> {
+): Promise<ExtractionResult> {
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
   
   // ═══════════════════════════════════════════════════
   // PDF: Try Docling first, then fallback to pdfjs
   // ═══════════════════════════════════════════════════
   if (ext === "pdf") {
-    // Attempt 1: Docling for complex/scanned PDFs
-    try {
-      onProgress?.(10);
-      
-      const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      
-      const doclingResult = await extractTextWithDocling(file, (progress) => {
-        // Map Docling's 0-100 progress to our 10-90 range (reserved for OCR phase)
-        const mapped = 10 + Math.round(progress * 0.8);
-        onProgress?.(mapped);
-      });
-      
-      onProgress?.(95);
-      
-      // Docling succeeded — return rich markdown text
-      console.log(`✓ Docling extracted ${doclingResult.text.length} chars from ${fileName}`);
-      return doclingResult.text;
-      
-    } catch (doclingErr) {
-      console.warn('⚠ Docling failed for', fileName, '— falling back to pdfjs:', doclingErr);
-      // Continue to fallback below
+    onProgress?.(5);
+    const scanned = await isPdfScanned(arrayBuffer);
+    
+    // ═══════════════════════════════════════════════════
+    // PATH A: SCANNED / IMAGE-BASED → Hit Docling OCR API
+    // ═══════════════════════════════════════════════════
+    if (scanned) {
+      console.log(`[Router] Detect scanned PDF: "${fileName}" → Routing to Docling OCR`);
+      try {
+        onProgress?.(10);
+        const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+        const file = new File([blob], fileName, { type: 'application/pdf' });
+        
+        const doclingResult = await extractTextWithDocling(file, (progress) => {
+          const mapped = 10 + Math.round(progress * 0.8);
+          onProgress?.(mapped);
+        });
+        
+        onProgress?.(100);
+        return {
+          text: doclingResult.text,
+          tables: doclingResult.tables,
+          pages: doclingResult.pages
+        };
+      } catch (doclingErr) {
+        console.warn('[Router] Docling failed, falling back to pdfjs:', doclingErr);
+      }
+    } else {
+      console.log(`[Router] Detect text-based PDF: "${fileName}" → Routing to pdfjs Extraction`);
     }
     
-    // Attempt 2: Standard pdfjs extraction (for text-based PDFs)
+    // ═══════════════════════════════════════════════════
+    // PATH B: TEXT-BASED or DOCLING FALLBACK → Use pdfjs
+    // ═══════════════════════════════════════════════════
     try {
-      onProgress?.(50);
+      onProgress?.(20);
       const text = await extractPdfFromArrayBuffer(arrayBuffer);
       onProgress?.(100);
       
-      if (text.trim().length > 100) {
-        console.log(`✓ pdfjs extracted ${text.length} chars from ${fileName}`);
-        return text;
+      if (text.trim().length > 50) {
+        return { text };
       }
-      
-      throw new Error('pdfjs returned insufficient text');
+      throw new Error('Insufficient text extracted via pdfjs');
     } catch (pdfjsErr) {
-      console.error('❌ pdfjs also failed for', fileName, pdfjsErr);
-      throw new Error(
-        `Failed to extract text from PDF "${fileName}". ` +
-        `The file may be: (1) a low-quality scan, (2) password-protected, ` +
-        `or (3) contain only images. Try re-saving as a text-based PDF.`
-      );
+      console.error('[Router] Standard extraction also failed:', pdfjsErr);
+      throw new Error(`Failed to extract text from "${fileName}". The document may be empty or secured.`);
     }
   }
   
@@ -222,7 +259,6 @@ export async function extractDocumentTextFromBuffer(
   // ═══════════════════════════════════════════════════
   if (ext === "docx") {
     try {
-      onProgress?.(30);
       const result = await mammoth.extractRawText({ arrayBuffer });
       onProgress?.(100);
       
@@ -231,7 +267,7 @@ export async function extractDocumentTextFromBuffer(
       }
       
       console.log(`✓ mammoth extracted ${result.value.length} chars from ${fileName}`);
-      return result.value;
+      return { text: result.value };
     } catch (err) {
       console.error('❌ mammoth failed for', fileName, err);
       throw new Error(`Failed to extract text from DOCX "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -248,7 +284,7 @@ export async function extractDocumentTextFromBuffer(
       onProgress?.(100);
       
       console.log(`✓ extractDocBinaryText extracted ${text.length} chars from ${fileName}`);
-      return text;
+      return { text };
     } catch (err) {
       console.error('❌ extractDocBinaryText failed for', fileName, err);
       throw new Error(`Failed to extract text from DOC "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -282,7 +318,7 @@ export async function extractDocumentTextFromBuffer(
       
       const result = parts.join("\n\n");
       console.log(`✓ xlsx extracted ${result.length} chars from ${fileName} (${workbook.SheetNames.length} sheets)`);
-      return result;
+      return { text: result };
     } catch (err) {
       console.error('❌ xlsx extraction failed for', fileName, err);
       throw new Error(`Failed to extract text from Excel "${fileName}": ${err instanceof Error ? err.message : 'Unknown error'}`);
