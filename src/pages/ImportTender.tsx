@@ -328,7 +328,6 @@ const ImportTender: React.FC = () => {
     } else {
       setSupportFiles(prev => [...prev, ...newFiles]);
     }
-    }
   };
 
   const handleExtractMain = async () => {
