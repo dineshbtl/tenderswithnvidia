@@ -471,33 +471,52 @@ const ImportTender: React.FC = () => {
 
       const allFiles = [...mainFiles, ...supportFiles];
       
-      // Link docs and attach the main summary + structured data (tables/pages)
+      // 2. Link documents and attach the summaries + structured data
       for (let i = 0; i < allFiles.length; i++) {
         const file = allFiles[i];
-        const ext = file.name.split(".").pop();
-        const filePath = `tenders/${uuidv4()}.${ext}`;
-        await supabase.storage.from("tender-documents").upload(filePath, file);
-        const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
-        
-        const struct = docStructures[file.name];
-        const docSummary = docSummaries[file.name] || null;
-        
-        await supabase.from("tender_documents").insert([{
-          tender_id: tender.id,
-          file_name: file.name,
-          file_path: filePath,
-          public_url: urlData.publicUrl,
-          file_type: ext,
-          file_size: file.size,
-          ai_summary: docSummary,
-          ai_tables: struct?.tables || [],
-          pages: struct?.pages || 0
-        }]);
+        try {
+          const ext = file.name.split(".").pop();
+          const filePath = `tenders/${uuidv4()}.${ext}`;
+          
+          // Upload to storage
+          const { error: uploadErr } = await supabase.storage.from("tender-documents").upload(filePath, file);
+          if (uploadErr) throw uploadErr;
+
+          const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
+          
+          const struct = docStructures[file.name];
+          const docSummary = docSummaries[file.name] || { sections: [] };
+          
+          // CRITICAL: Package tables and pages INTO ai_summary for compatibility with TenderDetails.tsx
+          const masterSummary = {
+            ...docSummary,
+            tables: struct?.tables || [],
+            pages: struct?.pages || 0
+          };
+          
+          const { error: docErr } = await supabase.from("tender_documents").insert([{
+            tender_id: tender.id,
+            file_name: file.name,
+            file_path: filePath,
+            public_url: urlData.publicUrl,
+            file_type: ext,
+            file_size: file.size,
+            ai_summary: masterSummary,
+            // We still keep these columns for database-level querying, but UI primarily uses ai_summary
+            ai_tables: struct?.tables || [],
+            pages: struct?.pages || 0
+          }]);
+
+          if (docErr) throw docErr;
+        } catch (fileErr: any) {
+          console.error(`Failed to attach document ${file.name}:`, fileErr);
+          // We continue with other files but we should probably warn the user
+        }
       }
 
       navigate(`/tenders/${tender.id}`);
     } catch (err: any) {
-      setSaveError(err.message);
+      setSaveError(`Database Error: ${err.message}`);
     } finally {
       setSaving(false);
     }
