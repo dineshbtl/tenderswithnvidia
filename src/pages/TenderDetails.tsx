@@ -1047,6 +1047,9 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
             </div>
           </div>
 
+          {/* ── NEW: Comprehensive Audit Report (if imported via AI Agent) ── */}
+          <TenderAuditReport summary={tender.ai_summary} />
+
           {/* Authority Info */}
           <div className="td-card">
             <div className="td-card-header">

@@ -450,6 +450,7 @@ const ImportTender: React.FC = () => {
           required_turnover: nullNum(fields.required_turnover),
           required_experience_years: nullNum(fields.required_experience_years),
           ai_eligibility: eligibilityData,
+          ai_summary: summaryData, // Store the combined Audit Report here
         }])
         .select().single();
 
@@ -472,12 +473,11 @@ const ImportTender: React.FC = () => {
           file_size: file.size,
           storage_path: filePath,
           public_url: urlData.publicUrl,
-          ai_summary: { 
-            sections: summaryData?.sections || [],
-            tables: struct?.tables || [],
-            pages: struct?.pages || 1
-          },
-          ai_summary_at: new Date().toISOString()
+          // Individual file summary stays empty during bulk import
+          ai_summary: null, 
+          // Store structural info (tables/pages) separately if desired, 
+          // but for now we'll just let them regenerate if needed.
+          ai_summary_at: null
         }]);
       }
 
