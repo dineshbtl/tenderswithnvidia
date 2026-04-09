@@ -972,6 +972,74 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
   );
 };
 
+// ── NEW: Tender-level Audit Report Component ──────────────────────────
+const TenderAuditReport = ({ summary }: { summary: any }) => {
+  if (!summary || !summary.sections?.length) return null;
+
+  const renderContent = (secTitle: string, content: string) => {
+    // Shared parsing logic similar to ImportTender
+    if (secTitle === "Synopsis") {
+      const items = content.split("\n").filter(l => l.includes(":")).map(l => {
+        const parts = l.split(":");
+        return { key: parts[0].trim(), val: parts.slice(1).join(":").trim() };
+      });
+      return (
+        <div className="it-synopsis-grid">
+          {items.map((it, i) => (
+            <div key={i} className="it-synopsis-item">
+              <div className="it-synopsis-key">{it.key}</div>
+              <div className="it-synopsis-val">{it.val}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (secTitle === "Key Dates") {
+      const dates = content.split("\n").filter(l => l.trim().length > 0).map(l => {
+        let parts = l.includes("—") ? l.split("—") : l.split(":");
+        return { event: parts[0].trim(), date: parts.slice(1).join(" ").trim() };
+      });
+      return (
+        <div>
+          {dates.map((d, i) => (
+            <div key={i} className="it-date-row">
+              <div className="it-date-event">{d.event}</div>
+              <div className="it-date-val">{d.date}</div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    return <div className="td-prose">{content}</div>;
+  };
+
+  return (
+    <div className="td-card" style={{ borderLeft: "4px solid #7c3aed" }}>
+      <div className="td-card-header">
+        <div className="td-card-icon" style={{ background: "#7c3aed" }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+          </svg>
+        </div>
+        <span className="td-card-title" style={{ color: "#7c3aed" }}>Comprehensive Audit Report</span>
+        <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, background: "rgba(124,58,237,0.1)", color: "#7c3aed", padding: "2px 8px", borderRadius: 4 }}>AI GENERATED</span>
+      </div>
+      <div className="td-card-body" style={{ background: "#fdfaff" }}>
+        <div className="td-summary-grid">
+          {summary.sections.map((sec: any, idx: number) => (
+            <div key={idx} className="td-summary-section" style={{ gridColumn: ["Synopsis", "Scope of Work"].includes(sec.title) ? "1 / -1" : "auto" }}>
+              <div className="td-summary-section-title">{sec.title}</div>
+              <div className="td-summary-section-body">
+                {renderContent(sec.title, sec.content)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
   if (!tender) return (
     <>
       <style>{styles}</style>
