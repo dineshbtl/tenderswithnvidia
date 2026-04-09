@@ -379,14 +379,25 @@ const ImportTender: React.FC = () => {
     setAnalysisProgress("Generating Final Audit & Check...");
 
     try {
-      // 1. Process Support Files if not already processed
-      const unprocessed = supportFiles.filter(f => !docStructures[f.name]);
-      for (const file of unprocessed) {
+      let combinedText = "";
+      
+      // 1. Process Main Files (Collect Text)
+      for (const file of mainFiles) {
+        const ab = await file.arrayBuffer();
+        setAnalysisProgress(`Re-reading "${file.name}"...`);
+        const res = await extractDocumentTextFromBuffer(ab, file.name);
+        combinedText += `\n--- SOURCE: ${file.name} ---\n${res.text}\n`;
+      }
+
+      // 2. Process Support Files
+      for (const file of supportFiles) {
         const ab = await file.arrayBuffer();
         const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
           setAnalysisProgress(`Processing "${file.name}" (${Math.round(p)}%)...`);
         });
         
+        combinedText += `\n--- SOURCE: ${file.name} (Supporting) ---\n${result.text}\n`;
+
         setDocStructures(prev => ({
           ...prev,
           [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
@@ -397,33 +408,19 @@ const ImportTender: React.FC = () => {
         setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
       }
 
-      // 2. Fetch/Re-summarize Main Files for the Audit Report
-      const primaryDoc = mainFiles[0];
-      if (primaryDoc && !docSummaries[primaryDoc.name]) {
-         // This is a safety check: summarize main doc if missed
-      }
-
-      // 3. Run Combined Logic
-      const allFileNames = [...mainFiles, ...supportFiles].map(f => f.name);
-      
-      // Need text from EVERYTHING for the audit
-      // For speed, we'll use a snapshot or re-extract (simplified here)
-      // Since we don't store full text in state to save RAM, 
-      // we'll assume the primary doc's text is most important for the summary
-      
       setAnalysisProgress("Finalizing Report...");
-      // For the combined summary, we use the primary doc's logic
-      // We'll re-extract just the primary for the aggregate summary
-      const primaryAb = await mainFiles[0].arrayBuffer();
-      const primaryRes = await extractDocumentTextFromBuffer(primaryAb, mainFiles[0].name);
       
+      // Increase budget to 40k for the combined check
+      const MAX_TOTAL = 40000;
+      const truncatedText = combinedText.length > MAX_TOTAL ? combinedText.slice(0, MAX_TOTAL) : combinedText;
+
       const [summary, eligibility] = await Promise.all([
-        summarizeDocument(primaryRes.text.slice(0, 20000), mainFiles[0].name),
+        summarizeDocument(truncatedText, mainFiles[0]?.name || "Tender Package"),
         checkTenderEligibility(
-          primaryRes.text.slice(0, 20000), 
-          [{ fileName: mainFiles[0].name, sections: [] }], // sections filled later if needed
+          truncatedText, 
+          [{ fileName: mainFiles[0]?.name || "Main", sections: [] }], 
           company || {},
-          fields.title || mainFiles[0].name,
+          fields.title || mainFiles[0]?.name || "Tender",
           companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
         )
       ]);
