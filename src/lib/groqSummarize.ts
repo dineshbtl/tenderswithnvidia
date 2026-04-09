@@ -379,48 +379,48 @@ export async function extractTenderFields(
 
   // Smart Truncation: Take first 10k and last 5k characters. 
   // Tender details are often at the start (NIT) or end (deadlines/signatures).
-  const limitHead = 10000;
-  const limitTail = 5000;
+  // Smart Truncation: Head 7k + Tail 3k (Llama 3 works better with tighter, focused context)
+  const limitHead = 7000;
+  const limitTail = 3000;
   let truncated = text;
   
-  if (text.length > (limitHead + limitTail + 200)) {
+  if (text.length > (limitHead + limitTail)) {
     truncated = text.slice(0, limitHead) + 
                 "\n\n[... content truncated for processing ...]\n\n" + 
                 text.slice(-limitTail);
   }
 
-  const prompt = `You are an expert government procurement data extractor. Extract the following fields from the tender document text below.
-The text may be from OCR (scanned image), so please ignore any spelling errors, formatting noise, or broken characters. Focus on the underlying meaning.
+  const prompt = `Extract the following tender details from the text below. 
+If a value is not explicitly found, use an empty string.
 
 TEXT:
 ${truncated}
 
-Respond ONLY with a valid JSON object. All values must be strings. Rules:
-- "title": Full official tender/work name.
-- "reference_no": Tender reference/NIT/e-bid number.
-- "description": 2-4 sentence summary of the tender's scope.
-- "authority_name": Issuing authority / department name.
-- "authority_type": Type of authority (e.g. State Government, PSU, Municipal Corporation).
-- "state": Indian state name (full name, e.g. "Maharashtra"). Empty string if unknown.
-- "district": District name if mentioned, else "".
-- "estimated_value": Contract value in RUPEES as plain number string (no ₹, no commas). E.g. "30000000" for ₹3 Cr. Empty if not found.
-- "emd_amount": EMD/bid security in rupees as plain number string. Empty if not found.
-- "tender_fee": Document fee in rupees as plain number string. Empty if not found.
-- "published_date": Publication date in YYYY-MM-DD format. Empty if not found.
-- "bid_end_date": Submission deadline in YYYY-MM-DD format. Empty if not found.
-- "eligibility_criteria": Full qualification criteria text. Include all points.
-- "required_turnover": Minimum annual turnover in rupees as plain number string. Empty if not found.
-- "required_experience_years": Minimum years of experience as plain number string. Empty if not found.
+Output MUST be a JSON object with these fields:
+- "title": Full official tender name.
+- "reference_no": Tender number/NIT number.
+- "description": 2-3 sentence summary.
+- "authority_name": Issuing department.
+- "authority_type": Type of authority.
+- "state": Indian state.
+- "district": District name.
+- "estimated_value": Number string (no commas).
+- "emd_amount": Number string.
+- "tender_fee": Number string.
+- "published_date": YYYY-MM-DD.
+- "bid_end_date": YYYY-MM-DD.
+- "eligibility_criteria": Full qualification criteria points.
+- "required_turnover": Number string.
+- "required_experience_years": Number string.
 
-Return ONLY the JSON object, no markdown, no extra text:
+Respond with the JSON object:
 {"title":"","reference_no":"","description":"","authority_name":"","authority_type":"","state":"","district":"","estimated_value":"","emd_amount":"","tender_fee":"","published_date":"","bid_end_date":"","eligibility_criteria":"","required_turnover":"","required_experience_years":""}`;
 
-  // Log input density for debugging OCR/scanned document issues
-  console.log(`[AI Extraction] Input length: ${text.length} chars (truncated to ${truncated.length} for processing). Snippet: "${truncated.slice(0, 100)}..."`);
+  console.log(`[AI Extraction] Sending ${truncated.length} chars to AI...`);
 
   const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
-    temperature: 0,
+    temperature: 0.2, // Increased from 0 to avoid model stagnation/empty responses
     max_tokens: 2000,
   });
 
@@ -432,10 +432,13 @@ Return ONLY the JSON object, no markdown, no extra text:
 
   const data = await response.json();
   const raw: string = data.choices?.[0]?.message?.content || "";
+  const finishReason = data.choices?.[0]?.finish_reason || "unknown";
+  
+  console.log(`[AI Extraction] Finish Reason: ${finishReason}`);
   
   if (!raw.trim()) {
-    console.error("[AI Extraction] LLM returned empty response. Text might be too noisy or confusing.");
-    throw new Error("AI returned an empty response. This can happen with complex scanned documents. Please try again or edit fields manually.");
+    console.error("[AI Extraction] LLM returned empty response. Finish reason:", finishReason);
+    throw new Error("AI returned an empty response. This can happen with complex documents or safety filters. Please try again or edit fields manually.");
   }
 
   const cleaned = cleanJsonResponse(raw);
@@ -547,25 +550,25 @@ export async function summarizeDocument(
 ): Promise<TenderSummary> {
   getLLMConfig(); // throw if not configured
 
-  // Smart Truncation for Summary: Head 10k + Tail 6k
-  const limitHead = 10000;
-  const limitTail = 6000;
+  // Smart Truncation for Summary: Head 6k + Tail 4k
+  const limitHead = 6000;
+  const limitTail = 4000;
   let truncated = text;
   
-  if (text.length > (limitHead + limitTail + 200)) {
+  if (text.length > (limitHead + limitTail)) {
     truncated = text.slice(0, limitHead) + 
                 "\n\n[... content truncated for processing ...]\n\n" + 
                 text.slice(-limitTail);
   }
 
-  const prompt = `You are an expert procurement analyst. Analyze the following tender document and produce a structured "Tender Anatomy Audit Report".
+  const prompt = `Analyze the following tender document and produce a structured "Tender Anatomy Audit Report".
 
 Document: "${fileName}"
 
 TEXT:
 ${truncated}
 
-Respond ONLY with a JSON object in this exact format (no markdown, no extra text):
+Provide a JSON object in this format:
 {
   "sections": [
     {
@@ -574,42 +577,24 @@ Respond ONLY with a JSON object in this exact format (no markdown, no extra text
     },
     {
       "title": "Key Dates",
-      "content": "Publication Date — ...\nBid Submission Deadline — ...\nPre-Bid Conference — ...\nTechnical Bid Opening — ...\n[add any other relevant dates found]"
+      "content": "Event — Date/Time\n[list all dates found]"
     },
     {
       "title": "Scope of Work",
-      "content": "Detailed description of what the selected agency must deliver, including key activities, deliverables, and maintenance obligations."
+      "content": "Detailed deliverables and obligations."
     },
-    {
-      "title": "Eligibility — Financial",
-      "content": "• Annual Turnover: ...\n• Net Worth: ...\n• [any other financial criteria found]"
-    },
-    {
-      "title": "Eligibility — Legal & Compliance",
-      "content": "• Company registration requirement\n• Years of existence\n• GST / PAN requirement\n• Blacklist clause\n• [any other legal criteria found]"
-    },
-    {
-      "title": "Eligibility — Technical",
-      "content": "• Experience requirement 1\n• Experience requirement 2\n• Required certifications (ISO, CMMI, etc.)\n• Minimum staff / technical employees\n• [any other technical criteria found]"
-    },
-    {
-      "title": "Equipment & Specifications",
-      "content": "List of equipment/devices required with quantities and key technical specs as bullet points. If not applicable, write 'Not specified.'"
-    }
+    { "title": "Eligibility — Financial", "content": "• turnover/networth..." },
+    { "title": "Eligibility — Legal & Compliance", "content": "• registrations..." },
+    { "title": "Eligibility — Technical", "content": "• experience/certs..." },
+    { "title": "Equipment & Specifications", "content": "list items/specs..." }
   ]
 }
 
-Rules:
-- For Synopsis, extract real values from the document; use "Not specified" if a field is absent.
-- For Key Dates, list every date event found, one per line in "Event — Date/Time" format.
-- For Eligibility sections, use bullet points (•) for each criterion. If a category has no criteria, write "Not specified."
-- For Equipment & Specifications, list each item with quantity and key specs.
-- Do not include any text outside the JSON.
-- Do not truncate or abbreviate content — extract all available detail.`;
+Respond with only the JSON structure.`;
 
   const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
-    temperature: 0,
+    temperature: 0.2,
     max_tokens: 3000,
   });
 
