@@ -463,7 +463,8 @@ const ImportTender: React.FC = () => {
           required_turnover: nullNum(fields.required_turnover),
           required_experience_years: nullNum(fields.required_experience_years),
           ai_eligibility: eligibilityData,
-          ai_summary: summaryData, // Store the combined Audit Report here
+          // Schema says ai_summary is TEXT in 'tenders' table
+          ai_summary: summaryData ? JSON.stringify(summaryData) : null,
         }])
         .select().single();
 
@@ -476,18 +477,15 @@ const ImportTender: React.FC = () => {
         const file = allFiles[i];
         try {
           const ext = file.name.split(".").pop();
-          const filePath = `tenders/${crypto.randomUUID()}.${ext}`;
+          const filePath = `tenders/${uuidv4()}.${ext}`;
           
           // Upload to storage
           const { error: uploadErr } = await supabase.storage.from("tender-documents").upload(filePath, file);
           if (uploadErr) throw uploadErr;
 
           const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
-          const publicUrl = urlData?.publicUrl; // Note: check both structures
-          
-          if (!publicUrl) {
-            console.error("Failed to get public URL for", file.name);
-          }
+          // Supabase v2: urlData is { publicUrl: string } direct if using certain patterns, but data.publicUrl is standard
+          const publicUrl = urlData?.publicUrl; 
           
           const struct = docStructures[file.name];
           const docSummary = docSummaries[file.name] || { sections: [] };
@@ -502,11 +500,12 @@ const ImportTender: React.FC = () => {
           const { error: docErr } = await supabase.from("tender_documents").insert([{
             tender_id: tender.id,
             file_name: file.name,
-            public_url: urlData.publicUrl,
+            public_url: publicUrl,
+            storage_path: filePath,
             file_type: ext,
             file_size: file.size,
             ai_summary: masterSummary,
-            pages: struct?.pages || 0
+            ai_summary_at: new Date().toISOString()
           }]);
 
           if (docErr) throw docErr;
