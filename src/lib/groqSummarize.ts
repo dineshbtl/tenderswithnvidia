@@ -377,8 +377,17 @@ export async function extractTenderFields(
 ): Promise<ExtractedTenderFields> {
   getLLMConfig(); // throw if not configured (Groq key missing or invalid)
 
-  // Reduced from 20k to stay within 8k TPM (input + output)
-  const truncated = text.length > 15000 ? text.slice(0, 15000) + "\n\n[Document truncated]" : text;
+  // Smart Truncation: Take first 10k and last 5k characters. 
+  // Tender details are often at the start (NIT) or end (deadlines/signatures).
+  const limitHead = 10000;
+  const limitTail = 5000;
+  let truncated = text;
+  
+  if (text.length > (limitHead + limitTail + 200)) {
+    truncated = text.slice(0, limitHead) + 
+                "\n\n[... content truncated for processing ...]\n\n" + 
+                text.slice(-limitTail);
+  }
 
   const prompt = `You are an expert government procurement data extractor. Extract the following fields from the tender document text below.
 The text may be from OCR (scanned image), so please ignore any spelling errors, formatting noise, or broken characters. Focus on the underlying meaning.
@@ -538,8 +547,16 @@ export async function summarizeDocument(
 ): Promise<TenderSummary> {
   getLLMConfig(); // throw if not configured
 
-  // Truncate more tightly (16k chars ≈ 4k tokens) to stay within 8k TPM
-  const truncated = text.length > 16000 ? text.slice(0, 16000) + "\n\n[Document truncated for summary]" : text;
+  // Smart Truncation for Summary: Head 10k + Tail 6k
+  const limitHead = 10000;
+  const limitTail = 6000;
+  let truncated = text;
+  
+  if (text.length > (limitHead + limitTail + 200)) {
+    truncated = text.slice(0, limitHead) + 
+                "\n\n[... content truncated for processing ...]\n\n" + 
+                text.slice(-limitTail);
+  }
 
   const prompt = `You are an expert procurement analyst. Analyze the following tender document and produce a structured "Tender Anatomy Audit Report".
 

@@ -346,6 +346,7 @@ const ImportTender: React.FC = () => {
 
       if (!combinedText.trim()) throw new Error("No readable text found.");
       console.log(`[Import] All files extracted. Combined text length: ${combinedText.length}`);
+      console.log(`[Import] Text snippet (for debug): "${combinedText.slice(0, 500)}..."`);
 
       setAnalysisProgress("Generating Audit Report & Checking Eligibility...");
       
