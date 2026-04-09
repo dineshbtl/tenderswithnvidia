@@ -185,7 +185,13 @@ export async function isPdfScanned(arrayBuffer: ArrayBuffer): Promise<boolean> {
     const avgChars = totalTextChars / numPagesToCheck;
     console.log(`[PDF Detection] "${numPagesToCheck}" pages checked. Avg chars/page: ${avgChars.toFixed(0)}`);
     
-    // Threshold: 100 characters per page. Digitally created PDFs usually have thousands.
+    // Threshold: 100 characters per page. 
+    // Digitally created PDFs usually have thousands.
+    // If it's exactly 0, we might have a locked PDF or weird encoding.
+    if (totalTextChars === 0) {
+      console.warn(`[PDF Detection] ZERO text found via standard reader. PDF might be a "print-to-image" scan or have non-standard encoding.`);
+    }
+
     return avgChars < 100;
   } catch (err) {
     console.warn("[PDF Detection] Failed to analyze PDF, assuming scanned:", err);
@@ -922,14 +928,23 @@ export async function extractTextWithDocling(
   onProgress?.(10);
   console.log(`[Docling] Starting OCR for "${file.name}"...`);
 
-  // ── Step 0: Connectivity Probe ──
+  // ── Step 0: Connectivity Probe (DECISIVE) ──
   try {
     const probeController = new AbortController();
-    const timeoutId = setTimeout(() => probeController.abort(), 3000);
-    await fetch('http://localhost:8000/health', { method: 'GET', signal: probeController.signal }).catch(() => {});
-    clearTimeout(timeoutId);
+    const probeTimeout = setTimeout(() => probeController.abort(), 3000);
+    
+    const probe = await fetch('http://localhost:8000/health', { 
+      method: 'GET', 
+      signal: probeController.signal 
+    });
+    
+    clearTimeout(probeTimeout);
+    if (!probe.ok) throw new Error("Health check returned status " + probe.status);
+    console.log("[Docling] Health check SUCCESS. Proceesing with OCR.");
   } catch (e) {
-    console.warn("[Docling] Health check failed, but proceeding anyway...");
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[Docling] Health check FAILED: ${msg}. Aborting OCR to prevent hang.`);
+    throw new Error("Local OCR service (Docling) is not reachable on http://localhost:8000. Please ensure the server is running or provide a text-based PDF.");
   }
 
   const controller = new AbortController();
