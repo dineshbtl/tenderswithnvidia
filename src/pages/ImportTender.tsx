@@ -380,44 +380,41 @@ const ImportTender: React.FC = () => {
 
     try {
       let combinedText = "";
-      
-      // 1. Process Main Files (Collect Text + Individual Summaries)
-      for (const file of mainFiles) {
+      const allFilesList = [
+        ...mainFiles.map(f => ({ file: f, mode: 'main' as const })),
+        ...supportFiles.map(f => ({ file: f, mode: 'support' as const }))
+      ];
+
+      for (const item of allFilesList) {
+        const { file, mode } = item;
         const ab = await file.arrayBuffer();
         setAnalysisProgress(`Processing "${file.name}"...`);
+        
         const res = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
           setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
         });
-        
-        combinedText += `\n--- SOURCE: ${file.name} ---\n${res.text}\n`;
 
+        if (mode === 'main') {
+          combinedText += `\n--- SOURCE: ${file.name} ---\n${res.text}\n`;
+        }
+
+        setAnalysisProgress(`Summarizing "${file.name}"...`);
+        // Main files get a larger context window for the anatomy summary
+        const contextSize = mode === 'main' ? 25000 : 15000;
+        const summary = await summarizeDocument(res.text.slice(0, contextSize), file.name);
+        
+        // Final Document Metadata Package
+        const masterDocPackage = {
+          ...summary,
+          tables: res.tables || [],
+          pages: res.pages || 1
+        };
+
+        setDocSummaries(prev => ({ ...prev, [file.name]: masterDocPackage }));
         setDocStructures(prev => ({
           ...prev,
           [file.name]: { tables: res.tables || [], pages: res.pages || 1 }
         }));
-
-        setAnalysisProgress(`Summarizing "${file.name}"...`);
-        const summary = await summarizeDocument(res.text.slice(0, 15000), file.name);
-        setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
-      }
-
-      // 2. Process Support Files
-      for (const file of supportFiles) {
-        const ab = await file.arrayBuffer();
-        const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
-          setAnalysisProgress(`Processing "${file.name}" (${Math.round(p)}%)...`);
-        });
-        
-        combinedText += `\n--- SOURCE: ${file.name} (Supporting) ---\n${result.text}\n`;
-
-        setDocStructures(prev => ({
-          ...prev,
-          [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
-        }));
-
-        setAnalysisProgress(`Summarizing "${file.name}"...`);
-        const summary = await summarizeDocument(result.text.slice(0, 15000), file.name);
-        setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
       }
 
       setAnalysisProgress("Finalizing Report...");
