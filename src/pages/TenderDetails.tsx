@@ -484,16 +484,18 @@ const TenderDetails = () => {
     }
   })();
 
+  const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [docStructures, setDocStructures] = useState<Record<string, {
-  tables: Array<{ caption: string; data: string[][] }>;
-  pages: number;
-}>>({});
-
-// You're calling setOcrProgress but never defined the state:
-const [ocrProgress, setOcrProgress] = useState<number>(0); // ← ADD THIS
+    tables: Array<{ caption: string; data: string[][] }>;
+    pages: number;
+  } | null>>({});
+  const [ocrProgress, setOcrProgress] = useState<number>(0);
 
   const togglePreview = (docId: string) =>
     setPreviewDocId((prev) => (prev === docId ? null : docId));
+
+  const toggleSummary = (docId: string) =>
+    setExpandedDocId((prev) => (prev === docId ? null : docId));
 
   // const runSummarize = async (doc: { id: string; file_name: string; public_url: string }, force = false) => {
   //   const current = summaries[doc.id];
@@ -574,23 +576,19 @@ const [ocrProgress, setOcrProgress] = useState<number>(0); // ← ADD THIS
   // };
 
 
-const runSummarize = async (
-  doc: { id: string; file_name: string; public_url: string },
-  force = false
-) => {
-  const current = summaries[doc.id];
-
-  // ── Early returns ─────────────────────────────────────
-  if (!force && current?.status === "done") {
-    setSummaries((prev) => ({ ...prev, [doc.id]: { status: "idle" } }));
-    return;
-  }
-  if (current?.status === "loading") return;
-
-  // ── Initialize state ──────────────────────────────────
-  setSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
-  setOcrProgress(0);
-  setDocStructures(prev => ({ ...prev, [doc.id]: null }));  // ✅ Reset THIS doc only
+  const runSummarize = async (
+    doc: { id: string; file_name: string; public_url: string },
+    force = false
+  ) => {
+    const current = summaries[doc.id];
+  
+    // Early returns
+    if (current?.status === "loading") return;
+  
+    // Initialize state
+    setSummaries((prev) => ({ ...prev, [doc.id]: { status: "loading" } }));
+    setOcrProgress(0);
+    setDocStructures(prev => ({ ...prev, [doc.id]: null }));
 
   // ── Variables ─────────────────────────────────────────
   let extractedText: string = "";
@@ -663,7 +661,7 @@ const runSummarize = async (
     }
 
     // ═══════════════════════════════════════════════════
-    // STEP 6: Update UI state
+    // STEP 6: Update UI state & Expand
     // ═══════════════════════════════════════════════════
     setSummaries((prev) => ({
       ...prev,
@@ -673,6 +671,7 @@ const runSummarize = async (
         cached: false 
       }
     }));
+    setExpandedDocId(doc.id);
 
   } catch (err: unknown) {
     console.error('❌ Summarization failed for', doc.file_name, err);
@@ -1267,7 +1266,7 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
                     const summaryState = summaries[doc.id] ?? { status: "idle" };
                     const isSummarized = summaryState.status === "done";
                     const isSummaryLoading = summaryState.status === "loading";
-                    const showSummaryPanel = summaryState.status === "loading" || summaryState.status === "done" || summaryState.status === "error";
+                    const isExpanded = expandedDocId === doc.id;
 
                     return (
                       <div key={doc.id} className="td-doc-entry">
@@ -1279,8 +1278,8 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
                           </div>
                           <span className="td-doc-name">{doc.file_name}</span>
                           {ext && <span className="td-doc-ext">{ext}</span>}
+                          
                           <div className="td-doc-actions">
-                            {/* Download */}
                             <a
                               href={doc.public_url}
                               download={doc.file_name}
@@ -1295,7 +1294,6 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
                               Download
                             </a>
 
-                            {/* Show / Hide Preview */}
                             <button
                               className={`td-doc-btn td-doc-btn-preview${isPreviewing ? " active" : ""}`}
                               onClick={() => togglePreview(doc.id)}
@@ -1317,53 +1315,72 @@ const TablesPanel = ({ tables }: { tables: Array<{ caption: string; data: string
                               )}
                             </button>
 
-                            {/* Summarize */}
-                            <button
-                              className={`td-doc-btn td-doc-btn-summarize${
-                                isSummarized ? " active" : isSummaryLoading ? " loading" : ""
-                              }`}
-                              onClick={() => handleSummarize(doc)}
-                              title={isSummarized ? "Hide Summary" : "Summarize with AI"}
-                            >
-                              {isSummaryLoading ? (
-                                <>
-                                  <div className="td-summary-spinner" style={{ width: 11, height: 11, borderWidth: 1.5 }} />
-                                  Summarizing…
-                                </>
-                              ) : isSummarized ? (
-                                <>
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M12 2a10 10 0 1 0 10 10H12V2z"/><path d="M12 2a10 10 0 0 1 10 10"/>
-                                  </svg>
-                                  Hide Summary
-                                </>
-                              ) : (
-                                <>
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M12 2a10 10 0 1 0 10 10H12V2z"/><path d="M12 2a10 10 0 0 1 10 10"/>
-                                  </svg>
-                                  Summarize
-                                </>
-                              )}
-                            </button>
+                            {/* Summary Toggle Logic */}
+                            {!isSummarized ? (
+                              <button
+                                className="td-doc-btn td-doc-btn-summarize"
+                                onClick={() => runSummarize(doc)}
+                                disabled={isSummaryLoading}
+                              >
+                                {isSummaryLoading ? (
+                                  <><div className="td-summary-spinner" style={{ width: 11, height: 11, borderWidth: 1.5, marginRight: 6 }} /> Summarizing…</>
+                                ) : (
+                                  <><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: 6}}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Summarize</>
+                                )}
+                              </button>
+                            ) : (
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  className={`td-doc-btn${isExpanded ? " active" : ""}`}
+                                  onClick={() => toggleSummary(doc.id)}
+                                  style={isExpanded ? { background: '#0f172a', color: '#fff' } : {}}
+                                >
+                                  {isExpanded ? "Hide Summary" : "Show Summary"}
+                                </button>
+                                <button
+                                  className="td-doc-btn"
+                                  onClick={() => runSummarize(doc, true)}
+                                  title="Regenerate Summary"
+                                  disabled={isSummaryLoading}
+                                  style={{ padding: '0 8px' }}
+                                >
+                                  {isSummaryLoading ? "..." : "↻"}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {/* Inline Preview */}
-                        {isPreviewing && <InlinePreview doc={doc} />}
-
-                        {/* Inline AI Summary */}
-                        {showSummaryPanel && (
-                          <SummaryPanel
-                            state={summaryState}
-                            onRegenerate={() => runSummarize(doc, true)}
-                          />
+                        {/* Collapsible Content Area */}
+                        {isSummaryLoading && ocrProgress > 0 && ocrProgress < 100 && (
+                          <div style={{ height: 3, background: "#e2e8f0", borderRadius: 3, margin: "0 10px 10px", overflow: "hidden" }}>
+                            <div style={{ height: "100%", width: `${ocrProgress}%`, background: "#0284c7", transition: "width 0.3s ease" }} />
+                          </div>
                         )}
 
-                        {/* Extracted Tables (from Docling) */}
-{docStructures[doc.id]?.tables?.length > 0 && previewDocId === doc.id && (
-  <TablesPanel tables={docStructures[doc.id].tables} />
-)}
+                        {isExpanded && isSummarized && (
+                          <div style={{ padding: "0 20px 20px", borderTop: "1px solid #f1f5f9", marginTop: 10, paddingTop: 15 }}>
+                            <SummaryPanel state={summaryState} onRegenerate={() => runSummarize(doc, true)} />
+                            {docStructures[doc.id] && (
+                              <div style={{ marginTop: 24 }}>
+                                <TablesPanel tables={docStructures[doc.id]!.tables} />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {summaryState.status === "error" && (
+                          <div className="td-summary-error" style={{ margin: "0 20px 20px" }}>
+                            {summaryState.message}
+                            <button onClick={() => runSummarize(doc, true)} style={{ marginLeft: 8, textDecoration: "underline", background: "none", border: "none", color: "inherit", cursor: "pointer", fontSize: "inherit" }}>Try Again</button>
+                          </div>
+                        )}
+
+                        {isPreviewing && (
+                          <div className="td-preview-panel">
+                            <iframe src={doc.public_url} title="Preview" />
+                          </div>
+                        )}
                       </div>
                     );
                   })}

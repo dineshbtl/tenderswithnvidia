@@ -186,8 +186,13 @@ const styles = `
 
 const fmt = (b: number) => b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
 
-const TablesPanel = ({ title, tables }: { title: string, tables: Array<{ caption: string; data: string[][] }> }) => {
+const TablesPanel: React.FC<{ tables: any[]; title: string }> = ({ tables, title }) => {
   if (!tables || tables.length === 0) return null;
+
+  // Debug log to help identify data structure issues in the console
+  if (tables[0]?.data?.[0]) {
+    console.log(`[TablesPanel Data Debug] Title: "${title}", First Row:`, tables[0].data[0]);
+  }
 
   return (
     <div className="it-audit-card" style={{ gridColumn: "1 / -1", marginTop: 20 }}>
@@ -233,10 +238,12 @@ const TablesPanel = ({ title, tables }: { title: string, tables: Array<{ caption
                               borderRight: '1px solid #f1f5f9',
                               background: rowIdx === 0 ? '#f8fafc' : '#fff',
                               fontWeight: rowIdx === 0 ? 700 : 400,
-                              color: rowIdx === 0 ? '#1e293b' : '#475569'
+                              color: rowIdx === 0 ? '#1e293b' : '#475569',
+                              whiteSpace: 'pre-wrap',
+                              minWidth: 80
                             }}
                           >
-                            {cell}
+                            {typeof cell === 'object' && cell !== null ? (cell.text || JSON.stringify(cell)) : String(cell || '')}
                           </td>
                         )) : <td>Malformed row data</td>}
                       </tr>
@@ -430,7 +437,7 @@ const ImportTender: React.FC = () => {
           storage_path: filePath,
           public_url: urlData.publicUrl,
           ai_summary: { 
-            sections: i === 0 ? (summaryData?.sections || []) : [],
+            sections: summaryData?.sections || [],
             tables: struct?.tables || [],
             pages: struct?.pages || 1
           },
