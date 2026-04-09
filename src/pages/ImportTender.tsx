@@ -322,9 +322,30 @@ const ImportTender: React.FC = () => {
     setAnalysisProgress("Extracting text from document...");
     
     try {
+      // ── STEP 1: Prioritize files (Important documents first, Excel last) ──
+      const sortedFiles = [...files].sort((a, b) => {
+        const priorityKeywords = ["dnit", "nit", "sbd", "tender", "policy", "bid", "eligibility"];
+        const aName = a.name.toLowerCase();
+        const bName = b.name.toLowerCase();
+        
+        const aIsPriority = priorityKeywords.some(kw => aName.includes(kw));
+        const bIsPriority = priorityKeywords.some(kw => bName.includes(kw));
+
+        if (aIsPriority && !bIsPriority) return -1;
+        if (!aIsPriority && bIsPriority) return 1;
+        
+        // Secondary priority: PDFs over Excel
+        const aExt = aName.split('.').pop();
+        const bExt = bName.split('.').pop();
+        if (aExt === 'pdf' && bExt !== 'pdf') return -1;
+        if (aExt !== 'pdf' && bExt === 'pdf') return 1;
+
+        return 0;
+      });
+
       let combinedText = "";
       setDocStructures({}); // Reset structures
-      for (const file of files) {
+      for (const file of sortedFiles) {
         try {
           const ab = await file.arrayBuffer();
           console.log(`[Import] File "${file.name}": ${file.size} bytes. Buffer: ${ab.byteLength} bytes.`);
@@ -343,7 +364,8 @@ const ImportTender: React.FC = () => {
         } catch (err) {
           console.error(`Failed to extract "${file.name}":`, err);
         }
-        if (combinedText.length > 20000) break;
+        // Increased budget: 40,000 characters (enough for main doc + summary)
+        if (combinedText.length > 40000) break;
       }
 
       if (!combinedText.trim()) throw new Error("No readable text found.");
@@ -352,9 +374,10 @@ const ImportTender: React.FC = () => {
 
       setAnalysisProgress("Generating Audit Report & Checking Eligibility...");
       
-      // Run AI tasks. We run summary and fields first so we can use them for eligibility context
+      // Run AI tasks. Use the prioritized filename for context.
+      const primaryDocName = sortedFiles[0].name;
       const [summary, fieldsResult] = await Promise.all([
-        summarizeDocument(combinedText, files[0].name),
+        summarizeDocument(combinedText, primaryDocName),
         extractTenderFields(combinedText)
       ]);
 
