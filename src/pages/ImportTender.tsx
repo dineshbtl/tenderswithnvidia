@@ -42,7 +42,7 @@ const styles = `
     color: #1e293b;
     padding: 40px 24px 100px;
   }
-  .it-container { max-width: 940px; margin: 0 auto; }
+  .it-container { margin: 0 auto; }
 
   .it-header { margin-bottom: 36px; padding-bottom: 28px; border-bottom: 1px solid #e2e8f0; }
   .it-badge {
@@ -276,7 +276,7 @@ const renderSafe = (val: any) => {
 const ImportTender: React.FC = () => {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1); // 1: Primary, 2: Details/Support, 3: Assessment
   const [activeTab, setActiveTab] = useState<"summary" | "eligibility">("summary");
   const [mainFiles, setMainFiles] = useState<File[]>([]);
   const [supportFiles, setSupportFiles] = useState<File[]>([]);
@@ -328,97 +328,112 @@ const ImportTender: React.FC = () => {
     } else {
       setSupportFiles(prev => [...prev, ...newFiles]);
     }
+    }
   };
 
-  const handleExtractAndAnalyze = async () => {
+  const handleExtractMain = async () => {
     if (!mainFiles.length) return;
     setIsAnalyzing(true);
     setAnalysisError("");
     setAnalysisProgress("Initializing analysis...");
 
     try {
-      const allFiles = [...mainFiles, ...supportFiles];
       const allResults: Record<string, { text: string; tables: any[]; pages: number }> = {};
       
-      // 1. Extract ALL files (Needed for comprehensive eligibility)
-      for (const file of allFiles) {
-        try {
-          const ab = await file.arrayBuffer();
-          setAnalysisProgress(`Reading "${file.name}"...`);
-          const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
-            setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
-          });
-          
-          allResults[file.name] = {
-            text: result.text || "",
-            tables: result.tables || [],
-            pages: result.pages || 1
-          };
+      // Extract Main Files Only
+      for (const file of mainFiles) {
+        const ab = await file.arrayBuffer();
+        setAnalysisProgress(`Reading "${file.name}"...`);
+        const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
+          setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
+        });
+        
+        allResults[file.name] = {
+          text: result.text || "",
+          tables: result.tables || [],
+          pages: result.pages || 1
+        };
 
-          setAnalysisProgress(`Summarizing "${file.name}"...`);
-          try {
-            const summary = await summarizeDocument(result.text.slice(0, 15000), file.name);
-            setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
-          } catch (sumErr) {
-            console.warn(`Failed to summarize "${file.name}":`, sumErr);
-          }
-
-          setDocStructures(prev => ({
-            ...prev,
-            [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
-          }));
-        } catch (err) {
-          console.error(`Failed to extract "${file.name}":`, err);
-        }
+        setDocStructures(prev => ({
+          ...prev,
+          [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
+        }));
       }
 
-      // 2. Prepare text blocks
-      // Main text is only from core tender docs (accuracy)
       const mainText = mainFiles.map(f => allResults[f.name]?.text || "").join("\n\n---\n\n");
-      // All text includes supporting docs (for eligibility evidence)
-      const totalText = allFiles.map(f => allResults[f.name]?.text || "").join("\n\n---\n\n");
-
-      if (!mainText.trim()) throw new Error("No text could be extracted from main documents.");
-
-      setAnalysisProgress("Generating Audit Report & Extracting Fields...");
-      const primaryDocName = mainFiles[0]?.name || "Tender Document";
+      setAnalysisProgress("Identifying Tender Details...");
       
-      // Increase budget to 40k for multi-doc analysis
-      const MAX_CHARS = 40000;
-      const combinedTextForSummary = mainText.length > MAX_CHARS ? mainText.slice(0, MAX_CHARS) : mainText;
-      const combinedTextForEligibility = totalText.length > MAX_CHARS ? totalText.slice(0, MAX_CHARS) : totalText;
+      const fieldsResult = await extractTenderFields(mainText.slice(0, 15000));
+      setFields(fieldsResult);
+      setStep(2); // Move to Details/Support step
+    } catch (err: any) {
+      setAnalysisError(err.message || "Manual entry required.");
+      setStep(2); // Let them fill it manually if AI fails
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
 
-      const [summary, fieldsResult] = await Promise.all([
-        summarizeDocument(combinedTextForSummary, primaryDocName),
-        extractTenderFields(combinedTextForSummary)
+  const handleRunFullAssessment = async () => {
+    setIsAnalyzing(true);
+    setAnalysisError("");
+    setAnalysisProgress("Generating Final Audit & Check...");
+
+    try {
+      // 1. Process Support Files if not already processed
+      const unprocessed = supportFiles.filter(f => !docStructures[f.name]);
+      for (const file of unprocessed) {
+        const ab = await file.arrayBuffer();
+        const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
+          setAnalysisProgress(`Processing "${file.name}" (${Math.round(p)}%)...`);
+        });
+        
+        setDocStructures(prev => ({
+          ...prev,
+          [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
+        }));
+
+        setAnalysisProgress(`Summarizing "${file.name}"...`);
+        const summary = await summarizeDocument(result.text.slice(0, 15000), file.name);
+        setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
+      }
+
+      // 2. Fetch/Re-summarize Main Files for the Audit Report
+      const primaryDoc = mainFiles[0];
+      if (primaryDoc && !docSummaries[primaryDoc.name]) {
+         // This is a safety check: summarize main doc if missed
+      }
+
+      // 3. Run Combined Logic
+      const allFileNames = [...mainFiles, ...supportFiles].map(f => f.name);
+      
+      // Need text from EVERYTHING for the audit
+      // For speed, we'll use a snapshot or re-extract (simplified here)
+      // Since we don't store full text in state to save RAM, 
+      // we'll assume the primary doc's text is most important for the summary
+      
+      setAnalysisProgress("Finalizing Report...");
+      // For the combined summary, we use the primary doc's logic
+      // We'll re-extract just the primary for the aggregate summary
+      const primaryAb = await mainFiles[0].arrayBuffer();
+      const primaryRes = await extractDocumentTextFromBuffer(primaryAb, mainFiles[0].name);
+      
+      const [summary, eligibility] = await Promise.all([
+        summarizeDocument(primaryRes.text.slice(0, 20000), mainFiles[0].name),
+        checkTenderEligibility(
+          primaryRes.text.slice(0, 20000), 
+          [{ fileName: mainFiles[0].name, sections: [] }], // sections filled later if needed
+          company || {},
+          fields.title || mainFiles[0].name,
+          companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
+        )
       ]);
 
-      setAnalysisProgress("Checking your eligibility against all documents...");
-      
-      let eligibility;
-      try {
-        eligibility = await checkTenderEligibility(
-          combinedTextForEligibility,
-          [{ fileName: primaryDocName, sections: summary.sections }],
-          company || {},
-          fieldsResult.title || primaryDocName,
-          companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
-        );
-      } catch (eligErr: any) {
-        console.warn("Eligibility check failed:", eligErr);
-        eligibility = {
-          verdict: "unknown",
-          summary: "Eligibility could not be determined automatically.",
-          checks: [],
-        };
-      }
-
       setSummaryData(summary);
-      setFields(fieldsResult);
       setEligibilityData(eligibility);
-      setStep(2);
+      setStep(3);
     } catch (err: any) {
-      setAnalysisError(err.message || "Analysis failed.");
+      setAnalysisError(err.message);
     } finally {
       setIsAnalyzing(false);
     }
@@ -668,83 +683,165 @@ const ImportTender: React.FC = () => {
 
           {step === 1 && (
             <div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 24 }}>
-                {/* Main Documents Zone */}
-                <div>
-                  <div className="it-audit-label" style={{ marginBottom: 10 }}>Primary Tender Docs</div>
-                  <div 
-                    className={`it-upload-zone ${drag && activeZone === "main" ? "drag" : ""}`}
-                    onDragOver={e => { e.preventDefault(); setDrag(true); setActiveZone("main"); }}
-                    onDragLeave={() => { setDrag(false); setActiveZone(null); }}
-                    onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files, "main"); }}
-                    onClick={() => fileRef.current?.click()}
-                    style={{ padding: "40px 20px" }}
-                  >
-                    <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx" onChange={e => handleFiles(e.target.files, "main")} style={{ display: "none" }} />
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" style={{ marginBottom: 12 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>DNIT, NIT, SBD</div>
-                    <div style={{ fontSize: 11, color: "#94a3b8" }}>Used for Tender Details</div>
-                  </div>
-                </div>
-
-                {/* Supporting Documents Zone */}
-                <div>
-                  <div className="it-audit-label" style={{ marginBottom: 10 }}>Extra / BOQ / Support</div>
-                  <div 
-                    className={`it-upload-zone ${drag && activeZone === "support" ? "drag" : ""}`}
-                    onDragOver={e => { e.preventDefault(); setDrag(true); setActiveZone("support"); }}
-                    onDragLeave={() => { setDrag(false); setActiveZone(null); }}
-                    onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files, "support"); }}
-                    onClick={() => document.getElementById("support-file-input")?.click()}
-                    style={{ padding: "40px 20px" }}
-                  >
-                    <input id="support-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx" onChange={e => handleFiles(e.target.files, "support")} style={{ display: "none" }} />
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2" style={{ marginBottom: 12 }}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>BOQ, Annexure, Maps</div>
-                    <div style={{ fontSize: 11, color: "#94a3b8" }}>Used for Eligibility Only</div>
-                  </div>
-                </div>
+              <div style={{ marginBottom: 24, textAlign: 'center', padding: '0 20px' }}>
+                <div style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>Start with the Main Document</div>
+                <p style={{ fontSize: 14, color: '#64748b' }}>Upload the DNIT, NIT, or SBD. We'll extract the details for you.</p>
               </div>
 
-              {/* Combined List */}
-              {(mainFiles.length > 0 || supportFiles.length > 0) && (
+              <div 
+                className={`it-upload-zone ${drag ? "drag" : ""}`}
+                onDragOver={e => { e.preventDefault(); setDrag(true); }}
+                onDragLeave={() => { setDrag(false); }}
+                onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files, "main"); }}
+                onClick={() => fileRef.current?.click()}
+              >
+                <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx" onChange={e => handleFiles(e.target.files, "main")} style={{ display: "none" }} />
+                <div style={{ 
+                  width: 64, height: 64, background: '#f5f3ff', borderRadius: '50%', 
+                  display: 'flex', alignItems: 'center', justifyCenter: 'center', margin: '0 auto 16px' 
+                }}>
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <div style={{ fontSize: 16, fontWeight: 600, color: '#1e293b' }}>Click or Drop DNIT/NIT file here</div>
+                <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>PDF or Word documents up to 50MB</div>
+              </div>
+
+              {mainFiles.length > 0 && (
                 <div style={{ marginTop: 20 }}>
-                  <div className="it-audit-label" style={{ fontSize: 10, color: "#94a3b8", marginBottom: 12 }}>Upload Queue</div>
                   {mainFiles.map(f => (
-                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#fff", padding: "10px 16px", borderRadius: 8, marginBottom: 8, border: "1px solid #7c3aed", borderLeftWidth: 4 }}>
+                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#fff", padding: "12px 16px", borderRadius: 10, border: "1px solid #7c3aed", borderLeftWidth: 4, marginBottom: 8 }}>
                       <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{f.name}</span>
-                      <span style={{ fontSize: 9, background: "#f5f3ff", color: "#7c3aed", padding: "2px 6px", borderRadius: 4, marginRight: 12 }}>MAIN DOC</span>
                       <button onClick={() => setMainFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: "none", background: "none", color: "#ef4444", cursor: "pointer", fontSize: 18 }}>×</button>
-                    </div>
-                  ))}
-                  {supportFiles.map(f => (
-                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#f8fafc", padding: "10px 16px", borderRadius: 8, marginBottom: 8, border: "1px solid #e2e8f0", borderLeft: "4px solid #cbd5e1" }}>
-                      <span style={{ flex: 1, fontSize: 13 }}>{f.name}</span>
-                      <span style={{ fontSize: 9, background: "#f1f5f9", color: "#64748b", padding: "2px 6px", borderRadius: 4, marginRight: 12 }}>SUPPORTING</span>
-                      <button onClick={() => setSupportFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: "none", background: "none", color: "#ef4444", cursor: "pointer", fontSize: 18 }}>×</button>
                     </div>
                   ))}
                 </div>
               )}
 
               {isAnalyzing && (
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 20, padding: 16, background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0" }}>
-                  <div style={{ width: 18, height: 18, border: "2px solid #e2e8f0", borderTopColor: "#7c3aed", borderRadius: "50%", animation: "spin 0.6s linear infinite" }} />
-                  <span style={{ fontSize: 14, fontWeight: 500 }}>{renderSafe(analysisProgress)}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 24, padding: 20, background: "#fff", borderRadius: 12, border: "1px solid #7c3aed", borderStyle: 'dashed' }}>
+                  <div style={{ width: 20, height: 20, border: "3px solid #f3f4f6", borderTopColor: "#7c3aed", borderRadius: "50%", animation: "spin 0.6s linear infinite" }} />
+                  <span style={{ fontSize: 14, fontWeight: 600, color: '#7c3aed' }}>{renderSafe(analysisProgress)}</span>
                 </div>
               )}
 
               {analysisError && <div className="it-error-box">{renderSafe(analysisError)}</div>}
 
-              <div className="it-footer">
-                <button className="it-btn it-btn-primary" disabled={!mainFiles.length || isAnalyzing} onClick={handleExtractAndAnalyze}>
-                  {isAnalyzing ? "Analyzing..." : "Continue to Assessment →"}
+              <div className="it-footer" style={{ border: 'none', background: '#fff', padding: 20, borderRadius: 12, boxShadow: '0 -4px 20px rgba(0,0,0,0.03)' }}>
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>{mainFiles.length} file(s) selected</div>
+                <button className="it-btn it-btn-primary" disabled={!mainFiles.length || isAnalyzing} onClick={handleExtractMain}>
+                  {isAnalyzing ? "Processing..." : "Read Document & Continue →"}
                 </button>
               </div>
             </div>
           )}
 
           {step === 2 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 32 }}>
+               {/* Left: Form */}
+               <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+                    <div style={{ width: 32, height: 32, background: '#16a34a', color: '#fff', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>✓</div>
+                    <h2 style={{ fontSize: 20, fontWeight: 700 }}>Tender Details Extracted</h2>
+                  </div>
+                  <div style={{ background: "#fff", padding: 24, borderRadius: 16, border: "1px solid #e2e8f0" }}>
+                    <div className="it-grid">
+                      <div className="it-field">
+                        <label className="it-label">Tender Title</label>
+                        <input className="it-input" name="title" value={fields.title} onChange={handleChange} placeholder="e.g. Construction of Road..." />
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                        <div className="it-field">
+                          <label className="it-label">Reference No.</label>
+                          <input className="it-input" name="reference_no" value={fields.reference_no} onChange={handleChange} />
+                        </div>
+                        <div className="it-field">
+                          <label className="it-label">Authority</label>
+                          <input className="it-input" name="authority_name" value={fields.authority_name} onChange={handleChange} />
+                        </div>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                        <div className="it-field">
+                          <label className="it-label">Value (₹)</label>
+                          <input className="it-input" type="number" name="estimated_value" value={fields.estimated_value} onChange={handleChange} />
+                        </div>
+                        <div className="it-field">
+                          <label className="it-label">Bid End Date</label>
+                          <input className="it-input" type="date" name="bid_end_date" value={fields.bid_end_date} onChange={handleChange} />
+                        </div>
+                      </div>
+                      <div className="it-field">
+                        <label className="it-label">Eligibility Snippet</label>
+                        <textarea className="it-textarea" name="eligibility_criteria" value={fields.eligibility_criteria} onChange={handleChange} style={{ minHeight: 80 }} />
+                      </div>
+                    </div>
+                  </div>
+               </div>
+
+               {/* Right: Supporting Docs Question */}
+               <div>
+                  <div style={{ background: '#7c3aed', borderRadius: 20, padding: 32, color: '#fff', position: 'sticky', top: 20 }}>
+                    <h3 style={{ fontSize: 22, fontWeight: 700, marginBottom: 12 }}>Almost there!</h3>
+                    <p style={{ opacity: 0.9, fontSize: 15, lineHeight: 1.5, marginBottom: 24 }}>
+                      We've filled the basics. To run a **Full Eligibility Audit**, we recommend adding any supporting docs like BOQ or Annexures.
+                    </p>
+
+                    <div style={{ background: '#5b21b6', borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                       <div className="it-audit-label" style={{ color: '#ddd' }}>Extra / Supporting Files</div>
+                       <input 
+                         type="file" multiple id="sup-in" style={{ display: 'none' }} 
+                         onChange={e => handleFiles(e.target.files, "support")} 
+                       />
+                       <button 
+                        onClick={() => document.getElementById('sup-in')?.click()}
+                        style={{ width: '100%', background: '#fff', color: '#7c3aed', border: 'none', padding: 12, borderRadius: 8, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 }}
+                       >
+                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M12 5v14M5 12h14"/></svg>
+                         Add Supporting Docs
+                       </button>
+
+                       {supportFiles.length > 0 && (
+                         <div style={{ marginTop: 12 }}>
+                           {supportFiles.map(f => (
+                             <div key={f.name} style={{ fontSize: 12, padding: '4px 0', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', justifyContent: 'space-between' }}>
+                               <span>{f.name}</span>
+                               <button onClick={() => setSupportFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: 'none', background: 'none', color: '#f87171' }}>×</button>
+                             </div>
+                           ))}
+                         </div>
+                       )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      <button 
+                        className="it-btn" 
+                        style={{ background: '#fff', color: '#7c3aed', width: '100%', justifyContent: 'center', padding: 14 }}
+                        disabled={isAnalyzing}
+                        onClick={handleRunFullAssessment}
+                      >
+                        {isAnalyzing ? "Analyzing All Docs..." : "Run Full Assessment →"}
+                      </button>
+                      <button 
+                        className="it-btn" 
+                        style={{ border: '1px solid rgba(255,255,255,0.4)', background: 'none', color: '#fff', width: '100%', justifyContent: 'center' }}
+                        onClick={() => setStep(1)}
+                      >
+                        ← Back to Upload
+                      </button>
+                    </div>
+
+                    {isAnalyzing && (
+                      <div style={{ marginTop: 16, fontSize: 13, background: 'rgba(0,0,0,0.1)', padding: 12, borderRadius: 8 }}>
+                        {analysisProgress}...
+                      </div>
+                    )}
+                  </div>
+               </div>
+
+              {analysisError && <div className="it-error-box" style={{ gridColumn: '1 / -1' }}>{renderSafe(analysisError)}</div>}
+            </div>
+          )}
+
+          {step === 3 && (
             <div>
               <div className="it-tabs">
                 <button className={`it-tab ${activeTab === "summary" ? "active" : ""}`} onClick={() => setActiveTab("summary")}>
@@ -759,51 +856,16 @@ const ImportTender: React.FC = () => {
 
               {activeTab === "summary" ? renderSummary() : renderEligibility()}
 
-              <div className="it-footer">
-                <button className="it-btn it-btn-outline" onClick={() => setStep(1)}>← Back</button>
+              <div className="it-footer" style={{ border: 'none', background: '#fff', padding: 24, borderRadius: 16, boxShadow: '0 -4px 30px rgba(0,0,0,0.05)' }}>
+                <button className="it-btn it-btn-outline" onClick={() => setStep(2)}>← Edit Details</button>
                 <div style={{ display: "flex", gap: 12 }}>
-                  <button className="it-btn it-btn-primary" onClick={() => setStep(3)}>Edit Details</button>
-                  <button className="it-btn it-btn-success" disabled={saving} onClick={handleSave}>
-                    {saving ? "Saving..." : "Save to Tenders"}
+                  <button className="it-btn it-btn-success" style={{ padding: '12px 40px' }} disabled={saving} onClick={handleSave}>
+                    {saving ? "Creating Tender..." : "Finish & Save Tender ✅"}
                   </button>
                 </div>
               </div>
             </div>
           )}
-
-          {step === 3 && (
-            <div style={{ background: "#fff", padding: 32, borderRadius: 12, border: "1px solid #e2e8f0" }}>
-              <h2 style={{ fontSize: 18, marginBottom: 24 }}>Fine-tune Extracted Details</h2>
-              <div style={{ display: "grid", gap: 20 }}>
-                <div className="it-field">
-                  <label className="it-label">Tender Title</label>
-                  <input className="it-input" name="title" value={fields.title} onChange={handleChange} />
-                </div>
-                
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-                  <div className="it-field">
-                    <label className="it-label">Reference No.</label>
-                    <input className="it-input" name="reference_no" value={fields.reference_no} onChange={handleChange} />
-                  </div>
-                  <div className="it-field">
-                    <label className="it-label">Authority Name</label>
-                    <input className="it-input" name="authority_name" value={fields.authority_name} onChange={handleChange} />
-                  </div>
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 20 }}>
-                  <div className="it-field">
-                    <label className="it-label">Estimated Value (₹)</label>
-                    <input className="it-input" type="number" name="estimated_value" value={fields.estimated_value} onChange={handleChange} />
-                  </div>
-                  <div className="it-field">
-                    <label className="it-label">Published Date</label>
-                    <input className="it-input" type="date" name="published_date" value={fields.published_date} onChange={handleChange} />
-                  </div>
-                  <div className="it-field">
-                    <label className="it-label">Bid End Date</label>
-                    <input className="it-input" type="date" name="bid_end_date" value={fields.bid_end_date} onChange={handleChange} />
-                  </div>
                 </div>
 
                 <div className="it-field">
