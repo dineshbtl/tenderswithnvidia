@@ -263,6 +263,16 @@ const TablesPanel: React.FC<{ tables: any[]; title: string }> = ({ tables, title
   );
 };
 
+// Helper to safe-render values that might be objects
+const renderSafe = (val: any) => {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "object") {
+    // If it's a Supabase error or custom object, try to find a message/text
+    return val.message || val.text || val.description || JSON.stringify(val);
+  }
+  return String(val);
+};
+
 const ImportTender: React.FC = () => {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -525,8 +535,8 @@ const ImportTender: React.FC = () => {
               const isValue = it.key.includes("VALUE") || it.key.includes("EMD");
               return (
                 <div key={i} className="it-synopsis-item" style={isName ? { gridColumn: "1 / -1" } : {}}>
-                  <div className="it-synopsis-key">{it.key}</div>
-                  <div className={`it-synopsis-val ${isValue ? "highlight" : ""}`}>{it.val}</div>
+                  <div className="it-synopsis-key">{renderSafe(it.key)}</div>
+                  <div className={`it-synopsis-val ${isValue ? "highlight" : ""}`}>{renderSafe(it.val)}</div>
                 </div>
               );
             })}
@@ -539,8 +549,8 @@ const ImportTender: React.FC = () => {
           <div>
             {dates.map((d, i) => (
               <div key={i} className="it-date-row">
-                <div className="it-date-event">{d.event}</div>
-                <div className="it-date-val">{d.date}</div>
+                <div className="it-date-event">{renderSafe(d.event)}</div>
+                <div className="it-date-val">{renderSafe(d.date)}</div>
               </div>
             ))}
           </div>
@@ -558,7 +568,7 @@ const ImportTender: React.FC = () => {
           </div>
         );
       }
-      return <div className="it-audit-content">{content}</div>;
+      return <div className="it-audit-content">{renderSafe(content)}</div>;
     };
 
     return (
@@ -598,8 +608,8 @@ const ImportTender: React.FC = () => {
         <div className={verdictClass}>
           <div style={{ fontSize: 24 }}>{v.verdict === "eligible" ? "✅" : v.verdict === "not-eligible" ? "❌" : "⚠️"}</div>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 16, textTransform: "capitalize" }}>{v.verdict.replace("-", " ")}</div>
-            <div style={{ fontSize: 13, opacity: 0.9 }}>{v.summary}</div>
+            <div style={{ fontWeight: 700, fontSize: 16, textTransform: "capitalize" }}>{renderSafe(v.verdict).replace("-", " ")}</div>
+            <div style={{ fontSize: 13, opacity: 0.9 }}>{renderSafe(v.summary)}</div>
           </div>
         </div>
         <div className="it-audit-card">
@@ -616,12 +626,12 @@ const ImportTender: React.FC = () => {
                 <tr key={i} className="it-elig-row">
                   <td className="it-elig-cell">{c.pass ? "✅" : "❌"}</td>
                   <td className="it-elig-cell">
-                    <div style={{ fontWeight: 600 }}>{c.criterion}</div>
-                    <div style={{ fontSize: 11, color: "#64748b" }}>Required: {c.required}</div>
+                    <div style={{ fontWeight: 600 }}>{renderSafe(c.criterion)}</div>
+                    <div style={{ fontSize: 11, color: "#64748b" }}>Required: {renderSafe(c.required)}</div>
                   </td>
                   <td className="it-elig-cell">
-                    <div style={{ fontWeight: 500 }}>{c.yours}</div>
-                    {c.note && <div style={{ fontSize: 11, color: "#94a3b8", fontStyle: "italic" }}>{c.note}</div>}
+                    <div style={{ fontWeight: 500 }}>{renderSafe(c.yours)}</div>
+                    {c.note && <div style={{ fontSize: 11, color: "#94a3b8", fontStyle: "italic" }}>{renderSafe(c.note)}</div>}
                   </td>
                 </tr>
               ))}
@@ -683,11 +693,11 @@ const ImportTender: React.FC = () => {
               {isAnalyzing && (
                 <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 20, padding: 16, background: "#fff", borderRadius: 10, border: "1px solid #e2e8f0" }}>
                   <div style={{ width: 18, height: 18, border: "2px solid #e2e8f0", borderTopColor: "#7c3aed", borderRadius: "50%", animation: "spin 0.6s linear infinite" }} />
-                  <span style={{ fontSize: 14, fontWeight: 500 }}>{analysisProgress}</span>
+                  <span style={{ fontSize: 14, fontWeight: 500 }}>{renderSafe(analysisProgress)}</span>
                 </div>
               )}
 
-              {analysisError && <div className="it-error-box">{analysisError}</div>}
+              {analysisError && <div className="it-error-box">{renderSafe(analysisError)}</div>}
 
               <div className="it-footer">
                 <button className="it-btn it-btn-primary" disabled={!files.length || isAnalyzing} onClick={handleExtractAndAnalyze}>
@@ -770,7 +780,7 @@ const ImportTender: React.FC = () => {
                 </div>
               </div>
               
-              {saveError && <div className="it-error-box">{saveError}</div>}
+              {saveError && <div className="it-error-box">{renderSafe(saveError)}</div>}
 
               <div className="it-footer" style={{ border: "none", padding: "24px 0 0" }}>
                 <button className="it-btn it-btn-outline" onClick={() => setStep(2)}>← Back to Analysis</button>
