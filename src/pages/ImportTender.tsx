@@ -698,7 +698,7 @@ const ImportTender: React.FC = () => {
                 <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx" onChange={e => handleFiles(e.target.files, "main")} style={{ display: "none" }} />
                 <div style={{ 
                   width: 64, height: 64, background: '#f5f3ff', borderRadius: '50%', 
-                  display: 'flex', alignItems: 'center', justifyCenter: 'center', margin: '0 auto 16px' 
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' 
                 }}>
                   <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 </div>
@@ -863,29 +863,6 @@ const ImportTender: React.FC = () => {
                     {saving ? "Creating Tender..." : "Finish & Save Tender ✅"}
                   </button>
                 </div>
-              </div>
-            </div>
-          )}
-                </div>
-
-                <div className="it-field">
-                  <label className="it-label">Description / Scope</label>
-                  <textarea className="it-textarea" name="description" value={fields.description} onChange={handleChange} />
-                </div>
-
-                <div className="it-field">
-                  <label className="it-label">Eligibility Criteria (Full Text)</label>
-                  <textarea className="it-textarea" style={{ minHeight: 120 }} name="eligibility_criteria" value={fields.eligibility_criteria} onChange={handleChange} />
-                </div>
-              </div>
-              
-              {saveError && <div className="it-error-box">{renderSafe(saveError)}</div>}
-
-              <div className="it-footer" style={{ border: "none", padding: "24px 0 0" }}>
-                <button className="it-btn it-btn-outline" onClick={() => setStep(2)}>← Back to Analysis</button>
-                <button className="it-btn it-btn-success" disabled={saving} onClick={handleSave}>
-                  {saving ? "Saving..." : "Save Tender Now"}
-                </button>
               </div>
             </div>
           )}
