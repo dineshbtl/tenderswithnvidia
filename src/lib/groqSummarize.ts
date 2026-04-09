@@ -17,12 +17,21 @@ export function extractPdfFromArrayBuffer(arrayBuffer: ArrayBuffer): Promise<str
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
+      
+      // Some "digitally signed" or "system-generated" PDFs use non-standard text layers.
+      // We join items with spaces but also log if we find 0 items.
+      if (content.items.length === 0) {
+        console.warn(`[pdfjs] Page ${i} has 0 text items. It might be an image-only page.`);
+      }
+
       const pageText = content.items
         .map((item) => ("str" in item ? item.str : ""))
         .join(" ");
       pages.push(pageText);
     }
-    return pages.join("\n\n");
+    const fullText = pages.join("\n\n");
+    console.log(`[pdfjs] Total chars extracted: ${fullText.length}`);
+    return fullText;
   })();
 }
 
@@ -911,12 +920,33 @@ export async function extractTextWithDocling(
   formData.append('file', file);
 
   onProgress?.(10);
+  console.log(`[Docling] Starting OCR for "${file.name}"...`);
+
+  // ── Step 0: Connectivity Probe ──
+  try {
+    const probeController = new AbortController();
+    const timeoutId = setTimeout(() => probeController.abort(), 3000);
+    await fetch('http://localhost:8000/health', { method: 'GET', signal: probeController.signal }).catch(() => {});
+    clearTimeout(timeoutId);
+  } catch (e) {
+    console.warn("[Docling] Health check failed, but proceeding anyway...");
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = 90000; // 90 second timeout for OCR
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+    console.error(`[Docling] OCR request timed out after ${timeoutMs}ms`);
+  }, timeoutMs);
 
   try {
+    console.log(`[Docling] POSTing to http://localhost:8000/api/ocr (Timeout: ${timeoutMs/1000}s)...`);
     const response = await fetch('http://localhost:8000/api/ocr', {
       method: 'POST',
       body: formData,
+      signal: controller.signal,
     });
+    clearTimeout(timeoutId);
 
     onProgress?.(50);
 
