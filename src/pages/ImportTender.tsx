@@ -476,13 +476,18 @@ const ImportTender: React.FC = () => {
         const file = allFiles[i];
         try {
           const ext = file.name.split(".").pop();
-          const filePath = `tenders/${uuidv4()}.${ext}`;
+          const filePath = `tenders/${crypto.randomUUID()}.${ext}`;
           
           // Upload to storage
           const { error: uploadErr } = await supabase.storage.from("tender-documents").upload(filePath, file);
           if (uploadErr) throw uploadErr;
 
           const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
+          const publicUrl = urlData?.publicUrl; // Note: check both structures
+          
+          if (!publicUrl) {
+            console.error("Failed to get public URL for", file.name);
+          }
           
           const struct = docStructures[file.name];
           const docSummary = docSummaries[file.name] || { sections: [] };
@@ -510,13 +515,14 @@ const ImportTender: React.FC = () => {
           if (docErr) throw docErr;
         } catch (fileErr: any) {
           console.error(`Failed to attach document ${file.name}:`, fileErr);
-          // We continue with other files but we should probably warn the user
+          alert(`Could not attach "${file.name}": ${fileErr.message || "Unknown error"}`);
         }
       }
 
       navigate(`/tenders/${tender.id}`);
     } catch (err: any) {
       setSaveError(`Database Error: ${err.message}`);
+      alert(`Save Failed: ${err.message}`);
     } finally {
       setSaving(false);
     }
