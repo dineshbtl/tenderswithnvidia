@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button';
 
 const links = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/sources', icon: Globe, label: 'Sources' },
-  { to: '/keywords', icon: Settings, label: 'Keywords' },
+  
   { to: '/tenders', icon: FileSliders, label: 'Tenders' },
   { to: '/create', icon: Settings, label: 'Create Tender' },
-  { to: '/import', icon: Upload, label: 'Import from PDF' },
-  { to: '/company', icon: Building2, label: 'Company Profile' },
+  { to: '/import', icon: Upload, label: 'AI Agent' },
+  { to: '/sources', icon: Globe, label: 'Sources' },
+  { to: '/keywords', icon: Settings, label: 'Keywords' },
+  // { to: '/company', icon: Building2, label: 'Company Profile' },
 ];
 
 export function AppSidebar() {

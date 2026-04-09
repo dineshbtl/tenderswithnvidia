@@ -310,7 +310,7 @@ const ImportTender: React.FC = () => {
   const handleFiles = (incoming: FileList | null) => {
     if (!incoming) return;
     const allowed = Array.from(incoming).filter(f =>
-      ["pdf", "doc", "docx"].includes(f.name.split(".").pop()?.toLowerCase() ?? "")
+      ["pdf", "doc", "docx", "xls", "xlsx"].includes(f.name.split(".").pop()?.toLowerCase() ?? "")
     );
     setFiles(prev => [...prev, ...allowed]);
   };
