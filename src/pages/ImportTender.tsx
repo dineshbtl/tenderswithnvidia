@@ -291,6 +291,7 @@ const ImportTender: React.FC = () => {
   // AI Results
   const [summaryData, setSummaryData] = useState<TenderSummary | null>(null);
   const [eligibilityData, setEligibilityData] = useState<EligibilityResult | null>(null);
+  const [docSummaries, setDocSummaries] = useState<Record<string, { sections: SummarySection[] }>>({});
   const [fields, setFields] = useState<ExtractedTenderFields>(EMPTY);
   const [docStructures, setDocStructures] = useState<Record<string, { tables: any[]; pages: number }>>({});
   
@@ -353,6 +354,14 @@ const ImportTender: React.FC = () => {
             tables: result.tables || [],
             pages: result.pages || 1
           };
+
+          setAnalysisProgress(`Summarizing "${file.name}"...`);
+          try {
+            const summary = await summarizeDocument(result.text.slice(0, 15000), file.name);
+            setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
+          } catch (sumErr) {
+            console.warn(`Failed to summarize "${file.name}":`, sumErr);
+          }
 
           setDocStructures(prev => ({
             ...prev,
@@ -460,19 +469,18 @@ const ImportTender: React.FC = () => {
         const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
         
         const struct = docStructures[file.name];
+        const docSummary = docSummaries[file.name] || null;
         
         await supabase.from("tender_documents").insert([{
           tender_id: tender.id,
           file_name: file.name,
+          file_path: filePath,
+          public_url: urlData.publicUrl,
           file_type: ext,
           file_size: file.size,
-          storage_path: filePath,
-          public_url: urlData.publicUrl,
-          // Individual file summary stays empty during bulk import
-          ai_summary: null, 
-          // Store structural info (tables/pages) separately if desired, 
-          // but for now we'll just let them regenerate if needed.
-          ai_summary_at: null
+          ai_summary: docSummary,
+          ai_tables: struct?.tables || [],
+          pages: struct?.pages || 0
         }]);
       }
 
