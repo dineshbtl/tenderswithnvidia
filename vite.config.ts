@@ -42,6 +42,21 @@ export default defineConfig(({ mode }) => {
             });
           },
         },
+        // Route OCR calls to the Docling server
+        "/ocr-api": {
+          target: env.OCR_PROXY_TARGET || "http://127.0.0.1:8000",
+          changeOrigin: true,
+          rewrite: (p) => p.replace(/^\/ocr-api/, ""),
+          configure: (proxy) => {
+            proxy.on("error", (err, _req, res) => {
+              if (!res || typeof (res as ServerResponse).writeHead !== "function") return;
+              const out = res as ServerResponse;
+              if (out.headersSent) return;
+              out.writeHead(502, { "Content-Type": "application/json" });
+              out.end(JSON.stringify({ error: "ocr_proxy", message: `OCR server not reachable at ${env.OCR_PROXY_TARGET || "http://127.0.0.1:8000"}` }));
+            });
+          },
+        },
       },
     },
     plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),

@@ -942,7 +942,7 @@ export async function extractTextWithDocling(
     const probeController = new AbortController();
     const probeTimeout = setTimeout(() => probeController.abort(), 3000);
     
-    const probe = await fetch('http://localhost:8000/health', { 
+    const probe = await fetch('/ocr-api/health', { 
       method: 'GET', 
       signal: probeController.signal 
     });
@@ -964,8 +964,8 @@ export async function extractTextWithDocling(
   }, timeoutMs);
 
   try {
-    console.log(`[Docling] POSTing to http://localhost:8000/api/ocr (Timeout: ${timeoutMs/1000}s)...`);
-    const response = await fetch('http://localhost:8000/api/ocr', {
+    console.log(`[Docling] POSTing to /ocr-api/api/ocr (Timeout: ${timeoutMs/1000}s)...`);
+    const response = await fetch('/ocr-api/api/ocr', {
       method: 'POST',
       body: formData,
       signal: controller.signal,
