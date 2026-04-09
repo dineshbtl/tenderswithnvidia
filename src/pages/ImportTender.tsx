@@ -220,28 +220,34 @@ const TablesPanel = ({ title, tables }: { title: string, tables: Array<{ caption
               </div>
             )}
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <tbody>
-                  {table.data.map((row, rowIdx) => (
-                    <tr key={rowIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      {row.map((cell, cellIdx) => (
-                        <td 
-                          key={cellIdx} 
-                          style={{ 
-                            padding: '10px 14px', 
-                            borderRight: '1px solid #f1f5f9',
-                            background: rowIdx === 0 ? '#f8fafc' : '#fff',
-                            fontWeight: rowIdx === 0 ? 700 : 400,
-                            color: rowIdx === 0 ? '#1e293b' : '#475569'
-                          }}
-                        >
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              {Array.isArray(table.data) ? (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <tbody>
+                    {table.data.map((row, rowIdx) => (
+                      <tr key={rowIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        {Array.isArray(row) ? row.map((cell, cellIdx) => (
+                          <td 
+                            key={cellIdx} 
+                            style={{ 
+                              padding: '10px 14px', 
+                              borderRight: '1px solid #f1f5f9',
+                              background: rowIdx === 0 ? '#f8fafc' : '#fff',
+                              fontWeight: rowIdx === 0 ? 700 : 400,
+                              color: rowIdx === 0 ? '#1e293b' : '#475569'
+                            }}
+                          >
+                            {cell}
+                          </td>
+                        )) : <td>Malformed row data</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div style={{ padding: 16, fontSize: 13, color: '#94a3b8', fontStyle: 'italic' }}>
+                  No structural data available for this table.
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -332,6 +338,7 @@ const ImportTender: React.FC = () => {
       }
 
       if (!combinedText.trim()) throw new Error("No readable text found.");
+      console.log(`[Import] All files extracted. Combined text length: ${combinedText.length}`);
 
       setAnalysisProgress("Generating Audit Report & Checking Eligibility...");
       
@@ -405,13 +412,15 @@ const ImportTender: React.FC = () => {
 
       if (tErr) throw tErr;
 
-      // Link docs and attach the main summary
+      // Link docs and attach the main summary + structured data (tables/pages)
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const ext = file.name.split(".").pop();
         const filePath = `tenders/${uuidv4()}.${ext}`;
         await supabase.storage.from("tender-files").upload(filePath, file);
         const { data: urlData } = supabase.storage.from("tender-files").getPublicUrl(filePath);
+        
+        const struct = docStructures[file.name];
         
         await supabase.from("tender_documents").insert([{
           tender_id: tender.id,
@@ -420,8 +429,12 @@ const ImportTender: React.FC = () => {
           file_size: file.size,
           storage_path: filePath,
           public_url: urlData.publicUrl,
-          ai_summary: i === 0 ? { sections: summaryData?.sections } : null,
-          ai_summary_at: i === 0 ? new Date().toISOString() : null
+          ai_summary: { 
+            sections: i === 0 ? (summaryData?.sections || []) : [],
+            tables: struct?.tables || [],
+            pages: struct?.pages || 1
+          },
+          ai_summary_at: new Date().toISOString()
         }]);
       }
 

@@ -206,7 +206,9 @@ export async function extractDocumentTextFromBuffer(
   // ═══════════════════════════════════════════════════
   if (ext === "pdf") {
     onProgress?.(5);
-    const scanned = await isPdfScanned(arrayBuffer);
+    // ⚠ CRITICAL: pdfjsLib.getDocument transfers (detaches) the ArrayBuffer.
+    // We must pass a clone (slice) to isPdfScanned so the original remains usable.
+    const scanned = await isPdfScanned(arrayBuffer.slice(0));
     
     // ═══════════════════════════════════════════════════
     // PATH A: SCANNED / IMAGE-BASED → Hit Docling OCR API
@@ -215,7 +217,7 @@ export async function extractDocumentTextFromBuffer(
       console.log(`[Router] Detect scanned PDF: "${fileName}" → Routing to Docling OCR`);
       try {
         onProgress?.(10);
-        const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+        const blob = new Blob([arrayBuffer.slice(0)], { type: 'application/pdf' });
         const file = new File([blob], fileName, { type: 'application/pdf' });
         
         const doclingResult = await extractTextWithDocling(file, (progress) => {
@@ -379,6 +381,7 @@ export async function extractTenderFields(
   const truncated = text.length > 15000 ? text.slice(0, 15000) + "\n\n[Document truncated]" : text;
 
   const prompt = `You are an expert government procurement data extractor. Extract the following fields from the tender document text below.
+The text may be from OCR (scanned image), so please ignore any spelling errors, formatting noise, or broken characters. Focus on the underlying meaning.
 
 TEXT:
 ${truncated}
@@ -395,13 +398,16 @@ Respond ONLY with a valid JSON object. All values must be strings. Rules:
 - "emd_amount": EMD/bid security in rupees as plain number string. Empty if not found.
 - "tender_fee": Document fee in rupees as plain number string. Empty if not found.
 - "published_date": Publication date in YYYY-MM-DD format. Empty if not found.
-- "bid_end_date": Bid submission deadline in YYYY-MM-DD format. Empty if not found.
-- "eligibility_criteria": Full eligibility/qualification criteria text. Include all points.
+- "bid_end_date": Submission deadline in YYYY-MM-DD format. Empty if not found.
+- "eligibility_criteria": Full qualification criteria text. Include all points.
 - "required_turnover": Minimum annual turnover in rupees as plain number string. Empty if not found.
 - "required_experience_years": Minimum years of experience as plain number string. Empty if not found.
 
 Return ONLY the JSON object, no markdown, no extra text:
 {"title":"","reference_no":"","description":"","authority_name":"","authority_type":"","state":"","district":"","estimated_value":"","emd_amount":"","tender_fee":"","published_date":"","bid_end_date":"","eligibility_criteria":"","required_turnover":"","required_experience_years":""}`;
+
+  // Log input density for debugging OCR/scanned document issues
+  console.log(`[AI Extraction] Input length: ${text.length} chars (truncated to ${truncated.length} for processing). Snippet: "${truncated.slice(0, 100)}..."`);
 
   const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
@@ -411,18 +417,25 @@ Return ONLY the JSON object, no markdown, no extra text:
 
   if (!response.ok) {
     const err = await response.text();
-    throw new Error(`LLM API error: ${err}`);
+    console.error("[AI Extraction] LLM API error:", err);
+    throw new Error(`LLM API error (fields): ${err}`);
   }
 
   const data = await response.json();
   const raw: string = data.choices?.[0]?.message?.content || "";
+  
+  if (!raw.trim()) {
+    console.error("[AI Extraction] LLM returned empty response. Text might be too noisy or confusing.");
+    throw new Error("AI returned an empty response. This can happen with complex scanned documents. Please try again or edit fields manually.");
+  }
+
   const cleaned = cleanJsonResponse(raw);
 
   try {
     return JSON.parse(cleaned) as ExtractedTenderFields;
   } catch (err) {
-    console.error("AI JSON Parse Error:", err, "Raw:", raw);
-    throw new Error("Failed to parse tender fields from AI. Please try again.");
+    console.error("AI JSON Parse Error:", err, "Raw Output:", raw, "Cleaned Output:", cleaned);
+    throw new Error("Failed to parse tender fields from AI. The document structure might be too complex.");
   }
 }
 
@@ -431,14 +444,24 @@ Return ONLY the JSON object, no markdown, no extra text:
  * comments, and fixing trailing commas.
  */
 function cleanJsonResponse(raw: string): string {
-  let cleaned = raw
-    .replace(/```json/gi, "")
-    .replace(/```/g, "")
-    .replace(/\/\*[\s\S]*?\*\/|([^:]|^)\/\/.*$/gm, "") // Strip comments
-    .trim();
+  let cleaned = raw.trim();
 
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (match) cleaned = match[0];
+  // 1. Strip markdown code flags
+  cleaned = cleaned.replace(/```json/gi, "").replace(/```/g, "");
+
+  // 2. Strip comments (single line // and multi-line /* */)
+  cleaned = cleaned.replace(/\/\*[\s\S]*?\*\/|([^:]|^)\/\/.*$/gm, "");
+
+  // 3. Robustly find the JSON object block (first { to last })
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  
+  if (start === -1 || end === -1) {
+    console.warn("[JSON Clean] No braces found in raw output:", raw);
+    return cleaned; // Fallback to raw (likely to fail parse but let caller handle)
+  }
+
+  cleaned = cleaned.substring(start, end + 1);
 
   // Fix trailing commas: [1,2,] -> [1,2] and {"a":1,} -> {"a":1}
   cleaned = cleaned.replace(/,\s*([\}\]])/g, "$1");
@@ -915,7 +938,10 @@ export async function extractTextWithDocling(
     return {
       text: result.text || '',
       structured: result.structured || {},
-      tables: result.tables || [],
+      tables: (result.tables || []).map((t: any) => ({
+        caption: t.caption || '',
+        data: Array.isArray(t.data) ? t.data : []
+      })),
       pages: result.pages || 1,
     };
   } catch (err) {

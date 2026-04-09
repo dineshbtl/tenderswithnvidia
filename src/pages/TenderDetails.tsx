@@ -645,7 +645,11 @@ const runSummarize = async (
     const { error: updateError } = await supabase
       .from("tender_documents")
       .update({
-        ai_summary: { sections: summaryResult.sections },
+        ai_summary: { 
+          sections: summaryResult.sections,
+          tables: extraction.tables || [],
+          pages: extraction.pages || 1
+        },
         ai_summary_at: new Date().toISOString(),
       })
       .eq("id", doc.id);
@@ -854,15 +858,24 @@ const runSummarize = async (
     if (error) { console.error(error); }
     else {
       setTender(data);
-      // Pre-load any already-cached summaries from the DB
+      // Pre-load any already-cached summaries and structured data from the DB
       if (data?.tender_documents?.length) {
         const initial: Record<string, SummaryState> = {};
+        const structures: Record<string, { tables: any[]; pages: number }> = {};
+        
         for (const doc of data.tender_documents as Document[]) {
           if (doc.ai_summary?.sections?.length) {
             initial[doc.id] = { status: "done", sections: doc.ai_summary.sections, cached: true };
           }
+          if (doc.ai_summary?.tables?.length || doc.ai_summary?.pages) {
+            structures[doc.id] = { 
+              tables: doc.ai_summary.tables || [], 
+              pages: doc.ai_summary.pages || 1 
+            };
+          }
         }
         if (Object.keys(initial).length) setSummaries(initial);
+        if (Object.keys(structures).length) setDocStructures(structures);
       }
 
       // Pre-load eligibility if exists
