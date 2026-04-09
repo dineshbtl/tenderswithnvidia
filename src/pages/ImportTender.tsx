@@ -381,12 +381,24 @@ const ImportTender: React.FC = () => {
     try {
       let combinedText = "";
       
-      // 1. Process Main Files (Collect Text)
+      // 1. Process Main Files (Collect Text + Individual Summaries)
       for (const file of mainFiles) {
         const ab = await file.arrayBuffer();
-        setAnalysisProgress(`Re-reading "${file.name}"...`);
-        const res = await extractDocumentTextFromBuffer(ab, file.name);
+        setAnalysisProgress(`Processing "${file.name}"...`);
+        const res = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
+          setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
+        });
+        
         combinedText += `\n--- SOURCE: ${file.name} ---\n${res.text}\n`;
+
+        setDocStructures(prev => ({
+          ...prev,
+          [file.name]: { tables: res.tables || [], pages: res.pages || 1 }
+        }));
+
+        setAnalysisProgress(`Summarizing "${file.name}"...`);
+        const summary = await summarizeDocument(res.text.slice(0, 15000), file.name);
+        setDocSummaries(prev => ({ ...prev, [file.name]: summary }));
       }
 
       // 2. Process Support Files
