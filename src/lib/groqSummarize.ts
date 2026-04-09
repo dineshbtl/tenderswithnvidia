@@ -740,6 +740,7 @@ export interface EligibilityResult {
  * @param tenderTitle      Optional tender title for context
  */
 export async function checkTenderEligibility(
+  rawTenderText: string,
   tenderSummaries: { fileName: string; sections: SummarySection[] }[],
   company: Record<string, unknown>,
   tenderTitle?: string,
@@ -753,20 +754,30 @@ export async function checkTenderEligibility(
 
   // Build tender summary block — focus on eligibility sections to save tokens
   const ELIGIBILITY_PRIORITY = ["Eligibility — Financial", "Eligibility — Legal & Compliance", "Eligibility — Technical", "Eligibility & Requirements"];
-  const tenderBlockFull = tenderSummaries
+  // Build a summary block from summarized docs
+  const summariesBlock = tenderSummaries
     .map((s) => {
-      // Put eligibility sections first, then others
       const sorted = [
         ...s.sections.filter((sec) => ELIGIBILITY_PRIORITY.includes(sec.title)),
         ...s.sections.filter((sec) => !ELIGIBILITY_PRIORITY.includes(sec.title)),
       ];
-      return `--- Document: ${s.fileName} ---\n` + sorted.map((sec) => `[${sec.title}]\n${sec.content}`).join("\n\n");
+      return `--- Document Summary: ${s.fileName} ---\n` + sorted.map((sec) => `[${sec.title}]\n${sec.content}`).join("\n\n");
     })
     .join("\n\n");
-  // Reduced to 15k chars to prevent TPM overflows during long eligibility reasoning
-  const tenderBlock = tenderBlockFull.length > 15000
-    ? tenderBlockFull.slice(0, 15000) + "\n\n[Tender summary truncated — full eligibility criteria above]"
-    : tenderBlockFull;
+
+  // Include raw text for deep evidence (truncated to 20k to fit window)
+  const MAX_RAW = 20000;
+  const rawBlock = rawTenderText.length > MAX_RAW 
+    ? rawTenderText.slice(0, MAX_RAW) + "\n\n[Raw text truncated...]"
+    : rawTenderText;
+
+  const tenderBlock = `
+CORE ANALYSIS:
+${summariesBlock}
+
+FULL DOCUMENT TEXT (FOR EVIDENCE):
+${rawBlock}
+`.trim();
 
   // Build a readable company profile block
   const companyBlock = `

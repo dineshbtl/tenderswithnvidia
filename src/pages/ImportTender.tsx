@@ -278,7 +278,9 @@ const ImportTender: React.FC = () => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [activeTab, setActiveTab] = useState<"summary" | "eligibility">("summary");
-  const [files, setFiles] = useState<File[]>([]);
+  const [mainFiles, setMainFiles] = useState<File[]>([]);
+  const [supportFiles, setSupportFiles] = useState<File[]>([]);
+  const [activeZone, setActiveZone] = useState<"main" | "support" | null>(null);
   const [drag, setDrag] = useState(false);
   
   // Extraction state
@@ -317,96 +319,87 @@ const ImportTender: React.FC = () => {
     }
   };
 
-  const handleFiles = (incoming: FileList | null) => {
-    if (!incoming) return;
-    const allowed = Array.from(incoming).filter(f =>
-      ["pdf", "doc", "docx", "xls", "xlsx"].includes(f.name.split(".").pop()?.toLowerCase() ?? "")
-    );
-    setFiles(prev => [...prev, ...allowed]);
+  const handleFiles = (fileList: FileList | null, type: "main" | "support") => {
+    if (!fileList) return;
+    const newFiles = Array.from(fileList);
+    if (type === "main") {
+      setMainFiles(prev => [...prev, ...newFiles]);
+    } else {
+      setSupportFiles(prev => [...prev, ...newFiles]);
+    }
   };
 
   const handleExtractAndAnalyze = async () => {
-    if (!files.length) return;
+    if (!mainFiles.length) return;
     setIsAnalyzing(true);
     setAnalysisError("");
-    setAnalysisProgress("Extracting text from document...");
-    
+    setAnalysisProgress("Initializing analysis...");
+
     try {
-      // ── STEP 1: Prioritize files (Important documents first, Excel last) ──
-      const sortedFiles = [...files].sort((a, b) => {
-        const priorityKeywords = ["dnit", "nit", "sbd", "tender", "policy", "bid", "eligibility"];
-        const aName = a.name.toLowerCase();
-        const bName = b.name.toLowerCase();
-        
-        const aIsPriority = priorityKeywords.some(kw => aName.includes(kw));
-        const bIsPriority = priorityKeywords.some(kw => bName.includes(kw));
-
-        if (aIsPriority && !bIsPriority) return -1;
-        if (!aIsPriority && bIsPriority) return 1;
-        
-        // Secondary priority: PDFs over Excel
-        const aExt = aName.split('.').pop();
-        const bExt = bName.split('.').pop();
-        if (aExt === 'pdf' && bExt !== 'pdf') return -1;
-        if (aExt !== 'pdf' && bExt === 'pdf') return 1;
-
-        return 0;
-      });
-
-      let combinedText = "";
-      setDocStructures({}); // Reset structures
-      for (const file of sortedFiles) {
+      const allFiles = [...mainFiles, ...supportFiles];
+      const allResults: Record<string, { text: string; tables: any[]; pages: number }> = {};
+      
+      // 1. Extract ALL files (Needed for comprehensive eligibility)
+      for (const file of allFiles) {
         try {
           const ab = await file.arrayBuffer();
-          console.log(`[Import] File "${file.name}": ${file.size} bytes. Buffer: ${ab.byteLength} bytes.`);
+          setAnalysisProgress(`Reading "${file.name}"...`);
           const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
             setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
           });
-          console.log(`[Import] Extracted ${result.text.length} chars from "${file.name}"`);
-          combinedText += result.text + "\n\n";
           
-          if (result.tables?.length || result.pages) {
-            setDocStructures(prev => ({
-              ...prev,
-              [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
-            }));
-          }
+          allResults[file.name] = {
+            text: result.text || "",
+            tables: result.tables || [],
+            pages: result.pages || 1
+          };
+
+          setDocStructures(prev => ({
+            ...prev,
+            [file.name]: { tables: result.tables || [], pages: result.pages || 1 }
+          }));
         } catch (err) {
           console.error(`Failed to extract "${file.name}":`, err);
         }
-        // Increased budget: 40,000 characters (enough for main doc + summary)
-        if (combinedText.length > 40000) break;
       }
 
-      if (!combinedText.trim()) throw new Error("No readable text found.");
-      console.log(`[Import] All files extracted. Combined text length: ${combinedText.length}`);
-      console.log(`[Import] Text snippet (for debug): "${combinedText.slice(0, 500)}..."`);
+      // 2. Prepare text blocks
+      // Main text is only from core tender docs (accuracy)
+      const mainText = mainFiles.map(f => allResults[f.name]?.text || "").join("\n\n---\n\n");
+      // All text includes supporting docs (for eligibility evidence)
+      const totalText = allFiles.map(f => allResults[f.name]?.text || "").join("\n\n---\n\n");
 
-      setAnalysisProgress("Generating Audit Report & Checking Eligibility...");
+      if (!mainText.trim()) throw new Error("No text could be extracted from main documents.");
+
+      setAnalysisProgress("Generating Audit Report & Extracting Fields...");
+      const primaryDocName = mainFiles[0]?.name || "Tender Document";
       
-      // Run AI tasks. Use the prioritized filename for context.
-      const primaryDocName = sortedFiles[0].name;
+      // Increase budget to 40k for multi-doc analysis
+      const MAX_CHARS = 40000;
+      const combinedTextForSummary = mainText.length > MAX_CHARS ? mainText.slice(0, MAX_CHARS) : mainText;
+      const combinedTextForEligibility = totalText.length > MAX_CHARS ? totalText.slice(0, MAX_CHARS) : totalText;
+
       const [summary, fieldsResult] = await Promise.all([
-        summarizeDocument(combinedText, primaryDocName),
-        extractTenderFields(combinedText)
+        summarizeDocument(combinedTextForSummary, primaryDocName),
+        extractTenderFields(combinedTextForSummary)
       ]);
 
-      setAnalysisProgress("Finalizing Eligibility Assessment...");
-
-      // Run eligibility with the proper summary formatting for better accuracy
+      setAnalysisProgress("Checking your eligibility against all documents...");
+      
       let eligibility;
       try {
         eligibility = await checkTenderEligibility(
-          [{ fileName: files[0].name, sections: summary.sections }],
+          combinedTextForEligibility,
+          [{ fileName: primaryDocName, sections: summary.sections }],
           company || {},
-          fieldsResult.title || files[0].name,
+          fieldsResult.title || primaryDocName,
           companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
         );
       } catch (eligErr: any) {
         console.warn("Eligibility check failed:", eligErr);
         eligibility = {
           verdict: "unknown",
-          summary: "Eligibility could not be determined automatically. Please review the extracted fields and confirm manually.",
+          summary: "Eligibility could not be determined automatically.",
           checks: [],
         };
       }
@@ -456,9 +449,11 @@ const ImportTender: React.FC = () => {
 
       if (tErr) throw tErr;
 
+      const allFiles = [...mainFiles, ...supportFiles];
+      
       // Link docs and attach the main summary + structured data (tables/pages)
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < allFiles.length; i++) {
+        const file = allFiles[i];
         const ext = file.name.split(".").pop();
         const filePath = `tenders/${uuidv4()}.${ext}`;
         await supabase.storage.from("tender-files").upload(filePath, file);
@@ -665,26 +660,60 @@ const ImportTender: React.FC = () => {
 
           {step === 1 && (
             <div>
-              <div 
-                className={`it-upload-zone ${drag ? "drag" : ""}`}
-                onDragOver={e => { e.preventDefault(); setDrag(true); }}
-                onDragLeave={() => setDrag(false)}
-                onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}
-                onClick={() => fileRef.current?.click()}
-              >
-                <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx" onChange={e => handleFiles(e.target.files)} style={{ display: "none" }} />
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="1.5" style={{ marginBottom: 16 }}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <div style={{ fontWeight: 600 }}>Click or drag tender documents here</div>
-                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>Supports PDF, DOC, DOCX</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 24 }}>
+                {/* Main Documents Zone */}
+                <div>
+                  <div className="it-audit-label" style={{ marginBottom: 10 }}>Primary Tender Docs</div>
+                  <div 
+                    className={`it-upload-zone ${drag && activeZone === "main" ? "drag" : ""}`}
+                    onDragOver={e => { e.preventDefault(); setDrag(true); setActiveZone("main"); }}
+                    onDragLeave={() => { setDrag(false); setActiveZone(null); }}
+                    onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files, "main"); }}
+                    onClick={() => fileRef.current?.click()}
+                    style={{ padding: "40px 20px" }}
+                  >
+                    <input ref={fileRef} type="file" multiple accept=".pdf,.doc,.docx" onChange={e => handleFiles(e.target.files, "main")} style={{ display: "none" }} />
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" style={{ marginBottom: 12 }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>DNIT, NIT, SBD</div>
+                    <div style={{ fontSize: 11, color: "#94a3b8" }}>Used for Tender Details</div>
+                  </div>
+                </div>
+
+                {/* Supporting Documents Zone */}
+                <div>
+                  <div className="it-audit-label" style={{ marginBottom: 10 }}>Extra / BOQ / Support</div>
+                  <div 
+                    className={`it-upload-zone ${drag && activeZone === "support" ? "drag" : ""}`}
+                    onDragOver={e => { e.preventDefault(); setDrag(true); setActiveZone("support"); }}
+                    onDragLeave={() => { setDrag(false); setActiveZone(null); }}
+                    onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files, "support"); }}
+                    onClick={() => document.getElementById("support-file-input")?.click()}
+                    style={{ padding: "40px 20px" }}
+                  >
+                    <input id="support-file-input" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx" onChange={e => handleFiles(e.target.files, "support")} style={{ display: "none" }} />
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#0284c7" strokeWidth="2" style={{ marginBottom: 12 }}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>BOQ, Annexure, Maps</div>
+                    <div style={{ fontSize: 11, color: "#94a3b8" }}>Used for Eligibility Only</div>
+                  </div>
+                </div>
               </div>
 
-              {files.length > 0 && (
+              {/* Combined List */}
+              {(mainFiles.length > 0 || supportFiles.length > 0) && (
                 <div style={{ marginTop: 20 }}>
-                  {files.map(f => (
-                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#fff", padding: "10px 16px", borderRadius: 8, marginBottom: 8, border: "1px solid #e2e8f0" }}>
+                  <div className="it-audit-label" style={{ fontSize: 10, color: "#94a3b8", marginBottom: 12 }}>Upload Queue</div>
+                  {mainFiles.map(f => (
+                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#fff", padding: "10px 16px", borderRadius: 8, marginBottom: 8, border: "1px solid #7c3aed", borderLeftWidth: 4 }}>
+                      <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{f.name}</span>
+                      <span style={{ fontSize: 9, background: "#f5f3ff", color: "#7c3aed", padding: "2px 6px", borderRadius: 4, marginRight: 12 }}>MAIN DOC</span>
+                      <button onClick={() => setMainFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: "none", background: "none", color: "#ef4444", cursor: "pointer", fontSize: 18 }}>×</button>
+                    </div>
+                  ))}
+                  {supportFiles.map(f => (
+                    <div key={f.name} style={{ display: "flex", alignItems: "center", background: "#f8fafc", padding: "10px 16px", borderRadius: 8, marginBottom: 8, border: "1px solid #e2e8f0", borderLeft: "4px solid #cbd5e1" }}>
                       <span style={{ flex: 1, fontSize: 13 }}>{f.name}</span>
-                      <span style={{ fontSize: 11, color: "#94a3b8" }}>{fmt(f.size)}</span>
-                      <button onClick={() => setFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: "none", background: "none", color: "#ef4444", marginLeft: 12, cursor: "pointer" }}>×</button>
+                      <span style={{ fontSize: 9, background: "#f1f5f9", color: "#64748b", padding: "2px 6px", borderRadius: 4, marginRight: 12 }}>SUPPORTING</span>
+                      <button onClick={() => setSupportFiles(prev => prev.filter(x => x.name !== f.name))} style={{ border: "none", background: "none", color: "#ef4444", cursor: "pointer", fontSize: 18 }}>×</button>
                     </div>
                   ))}
                 </div>
@@ -700,7 +729,7 @@ const ImportTender: React.FC = () => {
               {analysisError && <div className="it-error-box">{renderSafe(analysisError)}</div>}
 
               <div className="it-footer">
-                <button className="it-btn it-btn-primary" disabled={!files.length || isAnalyzing} onClick={handleExtractAndAnalyze}>
+                <button className="it-btn it-btn-primary" disabled={!mainFiles.length || isAnalyzing} onClick={handleExtractAndAnalyze}>
                   {isAnalyzing ? "Analyzing..." : "Continue to Assessment →"}
                 </button>
               </div>
