@@ -502,13 +502,10 @@ const ImportTender: React.FC = () => {
           const { error: docErr } = await supabase.from("tender_documents").insert([{
             tender_id: tender.id,
             file_name: file.name,
-            file_path: filePath,
             public_url: urlData.publicUrl,
             file_type: ext,
             file_size: file.size,
             ai_summary: masterSummary,
-            // We still keep these columns for database-level querying, but UI primarily uses ai_summary
-            ai_tables: struct?.tables || [],
             pages: struct?.pages || 0
           }]);
 
