@@ -769,7 +769,11 @@ const TenderDetails = () => {
         sections: d.sections,
       }));
 
+      // Build a combined text fallback for deep evidence lookup
+      const combinedText = summarized.map((s) => s.sections.map((sec) => sec.content).join("\n\n")).join("\n\n---\n\n");
+
       const result = await checkTenderEligibility(
+        combinedText,
         summarized,
         company as Record<string, unknown>,
         tender?.title,
