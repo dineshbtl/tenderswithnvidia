@@ -456,8 +456,8 @@ const ImportTender: React.FC = () => {
         const file = allFiles[i];
         const ext = file.name.split(".").pop();
         const filePath = `tenders/${uuidv4()}.${ext}`;
-        await supabase.storage.from("tender-files").upload(filePath, file);
-        const { data: urlData } = supabase.storage.from("tender-files").getPublicUrl(filePath);
+        await supabase.storage.from("tender-documents").upload(filePath, file);
+        const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(filePath);
         
         const struct = docStructures[file.name];
         
