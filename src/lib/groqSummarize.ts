@@ -940,7 +940,19 @@ export async function extractTextWithDocling(
       structured: result.structured || {},
       tables: (result.tables || []).map((t: any) => ({
         caption: t.caption || '',
-        data: Array.isArray(t.data) ? t.data : []
+        data: Array.isArray(t.data) 
+          ? t.data.map((row: any) => 
+              Array.isArray(row) 
+                ? row.map((cell: any) => {
+                    // Docling returns cell objects: { "text": "...", "row_span": 1, ... }
+                    if (typeof cell === 'object' && cell !== null) {
+                      return cell.text || '';
+                    }
+                    return String(cell || '');
+                  }) 
+                : []
+            ) 
+          : []
       })),
       pages: result.pages || 1,
     };

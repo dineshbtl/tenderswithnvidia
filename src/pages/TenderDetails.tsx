@@ -11,7 +11,11 @@ interface Document {
   public_url: string;
   file_type?: string;
   file_size?: number;
-  ai_summary?: { sections: SummarySection[] } | null;
+  ai_summary?: { 
+    sections: SummarySection[]; 
+    tables?: Array<{ caption: string; data: string[][] }>;
+    pages?: number;
+  } | null;
   ai_summary_at?: string | null;
 }
 
