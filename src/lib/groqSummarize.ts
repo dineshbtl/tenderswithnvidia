@@ -15,21 +15,30 @@ export function extractPdfFromArrayBuffer(arrayBuffer: ArrayBuffer): Promise<str
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     const pages: string[] = [];
     for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const content = await page.getTextContent();
-      
-      // Some "digitally signed" or "system-generated" PDFs use non-standard text layers.
-      // We join items with spaces but also log if we find 0 items.
-      if (content.items.length === 0) {
-        console.warn(`[pdfjs] Page ${i} has 0 text items. It might be an image-only page.`);
+      try {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        const pageText = content.items
+          .map((item) => ("str" in item ? item.str : ""))
+          .join(" ");
+        pages.push(pageText);
+      } catch (e) {
+        console.warn(`[pdfjs] Failed to read page ${i}:`, e);
       }
-
-      const pageText = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ");
-      pages.push(pageText);
     }
-    const fullText = pages.join("\n\n");
+    
+    let fullText = pages.join("\n\n");
+    
+    // ── RESCUE MODE: Fallback if standard extraction found almost nothing ──
+    if (fullText.trim().length < 50) {
+      console.warn(`[pdfjs] Rescue Mode triggered for "${pdf.numPages}" pages (found only ${fullText.length} chars). Scanning raw binary...`);
+      const rescueText = await extractDocBinaryText(arrayBuffer);
+      if (rescueText.length > fullText.length) {
+        console.log(`[pdfjs] Rescue Mode succeeded: extracted ${rescueText.length} chars via binary scan.`);
+        fullText = rescueText;
+      }
+    }
+
     console.log(`[pdfjs] Total chars extracted: ${fullText.length}`);
     return fullText;
   })();

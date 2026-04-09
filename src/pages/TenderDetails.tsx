@@ -606,7 +606,9 @@ const TenderDetails = () => {
 
     if (downloadError || !blob) throw new Error(`Download failed: ${downloadError?.message}`);
 
+    console.log(`[TenderDetails] Downloaded "${doc.file_name}": ${blob.size} bytes, Type: ${blob.type}`);
     const ab = await blob.arrayBuffer();
+    console.log(`[TenderDetails] ArrayBuffer byteLength: ${ab.byteLength}`);
 
     // ── STEP 2: Use Smart Router (Library handles Scanned vs Text detection) ──
     const extraction = await extractDocumentTextFromBuffer(ab, doc.file_name, (progress) => {

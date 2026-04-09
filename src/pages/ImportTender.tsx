@@ -327,9 +327,11 @@ const ImportTender: React.FC = () => {
       for (const file of files) {
         try {
           const ab = await file.arrayBuffer();
+          console.log(`[Import] File "${file.name}": ${file.size} bytes. Buffer: ${ab.byteLength} bytes.`);
           const result = await extractDocumentTextFromBuffer(ab, file.name, (p) => {
             setAnalysisProgress(`Extracting "${file.name}" (${Math.round(p)}%)...`);
           });
+          console.log(`[Import] Extracted ${result.text.length} chars from "${file.name}"`);
           combinedText += result.text + "\n\n";
           
           if (result.tables?.length || result.pages) {
