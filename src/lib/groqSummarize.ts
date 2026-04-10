@@ -721,7 +721,7 @@ export interface EligibilityCheck {
   criterion: string;       // e.g. "Annual Turnover"
   required: string;        // e.g. "≥ ₹50 Lakhs"
   yours: string;           // e.g. "₹75 Lakhs"
-  pass: boolean;
+  pass: boolean | "unknown";
   note?: string;           // optional short explanation
 }
 
@@ -838,7 +838,9 @@ Each string value must be on one line. Use spaces not newlines inside strings. E
 
 Rules:
 - Only include criteria actually mentioned in the tender documents.
-- verdict is "eligible" if all checks pass, "partial" if some pass, "not-eligible" if none pass, "unknown" if no eligibility criteria found.`;
+- CRITICAL: If you find a requirement topic (like Turnover) but the document DOES NOT specify a minimum numeric value or threshold, set pass to "unknown" and required to "Not specified in excerpt".
+- Only set pass to false if there is a clear mismatch (e.g. required 5 years, company has 2) or a required document is missing.
+- verdict is "eligible" if all checks pass, "partial" if some pass (or unknown), "not-eligible" if none pass, "unknown" if no criteria found.`;
 
   const response = await llmChat({
     messages: [{ role: "user", content: prompt }],
@@ -918,7 +920,7 @@ Rules:
                 const objStr = cleaned.slice(objStart, i + 1);
                 try {
                   const checkParsed = JSON.parse(objStr) as EligibilityCheck;
-                  if (checkParsed.criterion && typeof checkParsed.pass === "boolean") checks.push(checkParsed);
+                  if (checkParsed.criterion && (typeof checkParsed.pass === "boolean" || checkParsed.pass === "unknown")) checks.push(checkParsed);
                 } catch { /* skip malformed */ }
                 objStart = -1;
               }

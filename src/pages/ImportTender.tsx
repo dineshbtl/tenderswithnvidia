@@ -714,7 +714,9 @@ const ImportTender: React.FC = () => {
             <tbody>
               {v.checks.map((c, i) => (
                 <tr key={i} className="it-elig-row">
-                  <td className="it-elig-cell">{c.pass ? "✅" : "❌"}</td>
+                  <td className="it-elig-cell">
+                    {c.pass === true ? "✅" : c.pass === false ? "❌" : "⚠️"}
+                  </td>
                   <td className="it-elig-cell">
                     <div style={{ fontWeight: 600 }}>{renderSafe(c.criterion)}</div>
                     <div style={{ fontSize: 11, color: "#64748b" }}>Required: {renderSafe(c.required)}</div>
