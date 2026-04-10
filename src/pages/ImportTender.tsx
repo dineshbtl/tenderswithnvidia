@@ -469,16 +469,17 @@ const ImportTender: React.FC = () => {
       const MAX_TOTAL = 90000;
       const truncatedText = combinedText.length > MAX_TOTAL ? combinedText.slice(0, MAX_TOTAL) : combinedText;
 
-      const [summary, eligibility] = await Promise.all([
-        summarizeDocument(truncatedText, mainFiles[0]?.name || "Tender Package"),
-        checkTenderEligibility(
-          truncatedText, 
-          [{ fileName: mainFiles[0]?.name || "Main", sections: [] }], 
-          company || {},
-          fields.title || mainFiles[0]?.name || "Tender",
-          companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
-        )
-      ]);
+      // Run sequentially: Summary must finish first so Eligibility has the context it needs
+      const summary = await summarizeDocument(truncatedText, mainFiles[0]?.name || "Tender Package");
+      
+      setAnalysisProgress("Final Eligibility Audit...");
+      const eligibility = await checkTenderEligibility(
+        truncatedText, 
+        [{ fileName: mainFiles[0]?.name || "Main", sections: summary.sections }], 
+        company || {},
+        fields.title || mainFiles[0]?.name || "Tender",
+        companyDocs.map(d => ({ fileName: `${d.docType}: ${d.fileName}`, sections: d.sections }))
+      );
 
       setSummaryData(summary);
       setEligibilityData(eligibility);

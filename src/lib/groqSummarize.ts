@@ -765,8 +765,8 @@ export async function checkTenderEligibility(
     })
     .join("\n\n");
 
-  // Include raw text for deep evidence (truncated to 20k to fit window)
-  const MAX_RAW = 20000;
+  // Include raw text for deep evidence (truncated to 50k to ensure we hit more of the 132-page document)
+  const MAX_RAW = 50000;
   const rawBlock = rawTenderText.length > MAX_RAW 
     ? rawTenderText.slice(0, MAX_RAW) + "\n\n[Raw text truncated...]"
     : rawTenderText;
