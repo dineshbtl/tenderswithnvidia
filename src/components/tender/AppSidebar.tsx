@@ -8,7 +8,7 @@ const links = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   
   { to: '/tenders', icon: FileSliders, label: 'Tenders' },
-  { to: '/create', icon: Settings, label: 'Create Tender' },
+  // { to: '/create', icon: Settings, label: 'Create Tender' },
   { to: '/import', icon: Upload, label: 'AI Agent' },
   { to: '/sources', icon: Globe, label: 'Sources' },
   { to: '/keywords', icon: Settings, label: 'Keywords' },

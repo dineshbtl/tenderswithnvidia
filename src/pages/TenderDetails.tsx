@@ -78,7 +78,7 @@ const styles = `
     padding: 0 0 80px;
   }
 
-  .td-container { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  .td-container {  margin: 0 auto; padding: 0 24px; }
 
   .td-back {
     display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500;
