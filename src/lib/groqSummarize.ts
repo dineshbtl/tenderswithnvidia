@@ -838,12 +838,6 @@ Each string value must be on one line. Use spaces not newlines inside strings. E
 
 Rules:
 - Only include criteria actually mentioned in the tender documents.
-- CRITICAL — Check company documents FIRST: Before marking any technical/experience criterion as fail, carefully read the COMPANY SUPPORTING DOCUMENTS section for specific evidence (e.g. camera counts, project sizes, client names, government organizations served). If the documents mention numbers or projects that satisfy the criterion, mark it PASS and cite the evidence in the "yours" field.
-- Example: If the criterion is "150+ CCTV in Govt Organization" and the company document mentions "100,000+ cameras for Government Elections" or "674 cameras for BSF" — that clearly satisfies the criterion. Mark it PASS with the specific evidence.
-- For "yours" field: Quote the actual data found in documents (e.g. "2M+ cameras installed, incl. 100K+ for Govt Elections (from Company Profile doc)") rather than just echoing the profile field.
-- If a criterion is mentioned in the tender but truly cannot be found in EITHER the profile fields OR the documents, only then set pass to false and yours to "Not provided".
-- If the company meets MSME criteria that relax turnover/EMD requirements, note it.
-- Be concise but specific. Do not hallucinate requirements not in the tender.
 - verdict is "eligible" if all checks pass, "partial" if some pass, "not-eligible" if none pass, "unknown" if no eligibility criteria found.`;
 
   const response = await llmChat({
@@ -859,26 +853,44 @@ Rules:
 
   const data = await response.json();
   const raw: string = data.choices?.[0]?.message?.content || "";
+  
+  // Guard against empty AI responses (common in timeouts or huge context overloads)
+  if (!raw.trim()) {
+    console.warn("[Eligibility] AI returned an empty response. Returning unknown verdict.");
+    return {
+      verdict: "unknown",
+      summary: "The AI returned an empty response, likely due to document size or processing timeout. Please re-run the check manually from the details page.",
+      checks: []
+    };
+  }
+
   let parsed: EligibilityResult | null = null;
 
-  // Try raw first (LLM may output valid JSON)
+  // Try parsing the raw output directly
   try {
-    parsed = JSON.parse(raw) as EligibilityResult;
+    parsed = JSON.parse(raw.trim()) as EligibilityResult;
     if (parsed?.verdict && Array.isArray(parsed.checks)) return parsed;
-  } catch { /* fall through */ }
+  } catch { /* fall through to cleaning */ }
 
   const cleaned = cleanJsonResponse(raw);
+  if (!cleaned.trim()) {
+    return {
+      verdict: "unknown",
+      summary: "The AI response contained no valid JSON structure. Manual review is recommended.",
+      checks: []
+    };
+  }
+
   try {
     parsed = JSON.parse(cleaned) as EligibilityResult;
     if (parsed?.verdict && Array.isArray(parsed.checks)) return parsed;
   } catch (err) {
-    console.error("Eligibility Parse Error:", err, "Raw:", raw);
-    // Partial recovery: extract verdict, summary, and checks via regex / brace-counting
+    console.error("Eligibility Parse Error:", err, "Raw:", raw.slice(0, 100) + "...");
+    
     const verdictMatch = cleaned.match(/"verdict"\s*:\s*"(eligible|partial|not-eligible|unknown)"/);
     const summaryMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/);
     let checks: EligibilityCheck[] = [];
 
-    // Try simple regex first (works when no braces in string values)
     const simpleMatches = [...cleaned.matchAll(/\{\s*"criterion"\s*:\s*"([^"]*)"\s*,\s*"required"\s*:\s*"([^"]*)"\s*,\s*"yours"\s*:\s*"([^"]*)"\s*,\s*"pass"\s*:\s*(true|false)(?:\s*,\s*"note"\s*:\s*"([^"]*)")?\s*\}/g)];
     if (simpleMatches.length > 0) {
       checks = simpleMatches.map((m) => ({
@@ -889,7 +901,6 @@ Rules:
         note: m[5] || undefined,
       }));
     } else {
-      // Fallback: extract check objects by brace-counting (handles nested braces in strings)
       const checksStart = cleaned.indexOf('"checks"');
       if (checksStart >= 0) {
         const arrayStart = cleaned.indexOf("[", checksStart);
@@ -906,9 +917,9 @@ Rules:
               if (depth === 0 && objStart >= 0) {
                 const objStr = cleaned.slice(objStart, i + 1);
                 try {
-                  const parsed = JSON.parse(objStr) as EligibilityCheck;
-                  if (parsed.criterion && typeof parsed.pass === "boolean") checks.push(parsed);
-                } catch { /* skip malformed object */ }
+                  const checkParsed = JSON.parse(objStr) as EligibilityCheck;
+                  if (checkParsed.criterion && typeof checkParsed.pass === "boolean") checks.push(checkParsed);
+                } catch { /* skip malformed */ }
                 objStart = -1;
               }
             } else if (c === "]") break;
@@ -920,12 +931,21 @@ Rules:
     if (verdictMatch) {
       return {
         verdict: verdictMatch[1] as EligibilityResult["verdict"],
-        summary: (summaryMatch?.[1] ?? "Assessment partially completed.").replace(/\\n/g, "\n"),
+        summary: (summaryMatch?.[1] ?? "Assessment partially recovered from malformed output.").replace(/\\n/g, "\n"),
         checks,
       };
     }
-    throw new Error("Failed to parse eligibility response from AI. Please try again.");
+    
+    // Final fallback: return a valid but unknown result instead of crashing
+    return {
+      verdict: "unknown",
+      summary: "AI response failed validation. Please manually verify requirements.",
+      checks: []
+    };
   }
+  
+  // unreachable but for TS
+  return { verdict: "unknown", summary: "Unknown error in parsing logic.", checks: [] };
 }
 
 

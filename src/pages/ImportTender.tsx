@@ -445,8 +445,8 @@ const ImportTender: React.FC = () => {
         }
 
         setAnalysisProgress(`Summarizing "${file.name}"...`);
-        // Main files get a larger context window for the anatomy summary
-        const contextSize = mode === 'main' ? 25000 : 15000;
+        // Main files get a larger context window for the anatomy summary (Increased for 100+ page docs)
+        const contextSize = mode === 'main' ? 40000 : 15000;
         const summary = await summarizeDocument(res.text.slice(0, contextSize), file.name);
         
         // Final Document Metadata Package
@@ -465,8 +465,8 @@ const ImportTender: React.FC = () => {
 
       setAnalysisProgress("Finalizing Report...");
       
-      // Increase budget to 40k for the combined check
-      const MAX_TOTAL = 40000;
+      // Increase budget to 90k for the combined check to handle 100+ page documents
+      const MAX_TOTAL = 90000;
       const truncatedText = combinedText.length > MAX_TOTAL ? combinedText.slice(0, MAX_TOTAL) : combinedText;
 
       const [summary, eligibility] = await Promise.all([
