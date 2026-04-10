@@ -474,13 +474,12 @@ const ImportTender: React.FC = () => {
       
       setAnalysisProgress("Final Eligibility Audit...");
       
-      // ALIGNMENT: Use summarized content as primary context to reduce OCR noise
-      const summarizedContent = summary.sections.map(s => `[${s.title}]\n${s.content}`).join("\n\n");
-      // Prepend a bit of raw text for deep evidence lookup
-      const eligibilityContext = `SUMMARY OF REQUIREMENTS:\n${summarizedContent}\n\nRAW EXCERPT:\n${truncatedText.slice(0, 20000)}`;
+      // We pass the raw truncated text, because 'checkTenderEligibility' ALREADY 
+      // extracts the 'summary.sections' into the 'CORE ANALYSIS' block automatically.
+      // Duplicating it would blow up the context window and cause timeouts.
 
       let eligibility = await checkTenderEligibility(
-        eligibilityContext, 
+        truncatedText, 
         [{ fileName: mainFiles[0]?.name || "Main", sections: summary.sections }], 
         company || {},
         fields.title || mainFiles[0]?.name || "Tender",

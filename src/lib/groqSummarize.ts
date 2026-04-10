@@ -765,8 +765,8 @@ export async function checkTenderEligibility(
     })
     .join("\n\n");
 
-  // Include raw text for deep evidence (truncated to 50k to ensure we hit more of the 132-page document)
-  const MAX_RAW = 50000;
+  // Include raw text for deep evidence (truncated to 15k to fit safely in the context window without causing timeouts)
+  const MAX_RAW = 15000;
   const rawBlock = rawTenderText.length > MAX_RAW 
     ? rawTenderText.slice(0, MAX_RAW) + "\n\n[Raw text truncated...]"
     : rawTenderText;
@@ -837,8 +837,9 @@ Format:
 Each string value must be on one line. Use spaces not newlines inside strings. Escape any quotes in strings with backslash.
 
 Rules:
+- MUST extract criteria for EMD (Earnest Money Deposit), Processing Fees, OEM/Dealer status, and specific technical certificates if they appear in the CORE ANALYSIS.
 - Only include criteria actually mentioned in the tender documents.
-- CRITICAL: If you find a requirement topic (like Turnover) but the document DOES NOT specify a minimum numeric value or threshold, set pass to "unknown" and required to "Not specified in excerpt".
+- CRITICAL: If you find a requirement topic (like Turnover or Experience) but the document DOES NOT specify a minimum numeric value or threshold, set pass to "unknown" and required to "Not specified in excerpt".
 - Only set pass to false if there is a clear mismatch (e.g. required 5 years, company has 2) or a required document is missing.
 - verdict is "eligible" if all checks pass, "partial" if some pass (or unknown), "not-eligible" if none pass, "unknown" if no criteria found.`;
 
