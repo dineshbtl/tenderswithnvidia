@@ -396,7 +396,7 @@ const SummaryPanel = ({ state, onRegenerate }: { state: SummaryState; onRegenera
             const iconPath = SECTION_ICONS[sec.title];
             const isSynopsis = sec.title === "Synopsis";
             const isDates = sec.title === "Key Dates";
-            const isFullWidth = isSynopsis || sec.title === "Scope of Work";
+            const isFullWidth = isSynopsis || sec.title.includes("Scope of Work") || sec.title.includes("SLA");
 
             const renderContent = () => {
               if (isSynopsis) {

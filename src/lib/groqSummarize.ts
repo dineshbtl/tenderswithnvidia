@@ -597,20 +597,24 @@ Provide a JSON object in this format:
   "sections": [
     {
       "title": "Synopsis",
-      "content": "TENDER NAME: ...\nDEPARTMENT: ...\nMINISTRY / AUTHORITY: ...\nREFERENCE NUMBER: ...\nISSUE DATE: ...\nEMD VALUE: ...\nCOMPLETION PERIOD: ...\nWEBSITE: ...\nOFFICIAL CONTACT: ..."
+      "content": "TENDER NAME: ...\nDEPARTMENT: ...\nMINISTRY / AUTHORITY: ...\nREFERENCE NUMBER: ...\nISSUE DATE: ...\nEMD VALUE: ...\nESTIMATED CONTRACT VALUE (ECV): ...\nCOMPLETION PERIOD: ...\nWEBSITE: ...\nOFFICIAL CONTACT: ..."
     },
     {
       "title": "Key Dates",
       "content": "Event — Date/Time\n[list all dates found]"
     },
     {
-      "title": "Scope of Work",
-      "content": "Detailed deliverables and obligations."
+      "title": "Scope of Work & Coverage",
+      "content": "Detailed deliverables, spare parts inclusion policy, and technical coverage (e.g., cameras, NVRs, Network, Storage)."
     },
-    { "title": "Eligibility — Financial", "content": "• turnover/networth..." },
-    { "title": "Eligibility — Legal & Compliance", "content": "• registrations..." },
-    { "title": "Eligibility — Technical", "content": "• experience/certs..." },
-    { "title": "Equipment & Specifications", "content": "list items/specs..." }
+    {
+      "title": "SLA & Penalties",
+      "content": "Uptime metrics (e.g., 99%), response time limits, penalties for delays or downtime, risks, blacklisting conditions."
+    },
+    { "title": "Eligibility — Financial", "content": "• explicit numeric turnover/networth..." },
+    { "title": "Eligibility — Legal & Compliance", "content": "• mandatory document checklist (GST, PAN, PF, etc.)..." },
+    { "title": "Eligibility — Technical", "content": "• exact manpower structure/count, OEM constraints, certs..." },
+    { "title": "Equipment & Specifications", "content": "detailed subsystem lists and specific equipment quantities..." }
   ]
 }
 
