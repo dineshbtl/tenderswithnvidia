@@ -894,13 +894,13 @@ Rules:
     const summaryMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/);
     let checks: EligibilityCheck[] = [];
 
-    const simpleMatches = [...cleaned.matchAll(/\{\s*"criterion"\s*:\s*"([^"]*)"\s*,\s*"required"\s*:\s*"([^"]*)"\s*,\s*"yours"\s*:\s*"([^"]*)"\s*,\s*"pass"\s*:\s*(true|false)(?:\s*,\s*"note"\s*:\s*"([^"]*)")?\s*\}/g)];
+    const simpleMatches = [...cleaned.matchAll(/\{\s*"criterion"\s*:\s*"([^"]*)"\s*,\s*"required"\s*:\s*"([^"]*)"\s*,\s*"yours"\s*:\s*"([^"]*)"\s*,\s*"pass"\s*:\s*(true|false|"unknown")(?:\s*,\s*"note"\s*:\s*"([^"]*)")?\s*\}/g)];
     if (simpleMatches.length > 0) {
       checks = simpleMatches.map((m) => ({
         criterion: m[1],
         required: m[2],
         yours: m[3],
-        pass: m[4] === "true",
+        pass: m[4] === "true" ? true : m[4] === "false" ? false : "unknown",
         note: m[5] || undefined,
       }));
     } else {
