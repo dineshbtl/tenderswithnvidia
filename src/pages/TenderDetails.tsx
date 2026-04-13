@@ -11,6 +11,7 @@ interface Document {
   public_url: string;
   file_type?: string;
   file_size?: number;
+  storage_path?: string;
   ai_summary?: { 
     sections: SummarySection[]; 
     tables?: Array<{ caption: string; data: string[][] }>;
@@ -477,8 +478,36 @@ const TenderDetails = () => {
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, SummaryState>>({});
   
+  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
   const [isUploadingExt, setIsUploadingExt] = useState(false);
   const fileInputRefExt = useRef<HTMLInputElement>(null);
+  
+  const handleDeleteDocument = async (docId: string, storagePath?: string) => {
+    if (!window.confirm("Are you sure you want to completely remove this document?")) return;
+    setIsDeletingId(docId);
+    try {
+      if (storagePath) {
+        await supabase.storage.from("tender-documents").remove([storagePath]);
+      } else {
+        // Fallback: try parsing the URL if it exists
+        const doc = tender?.tender_documents.find(d => d.id === docId);
+        if (doc?.public_url) {
+           const match = doc.public_url.match(/\/storage\/v1\/object\/public\/tender-documents\/(.+)$/);
+           if (match) await supabase.storage.from("tender-documents").remove([match[1]]);
+        }
+      }
+      
+      const { error } = await supabase.from("tender_documents").delete().eq("id", docId);
+      if (error) throw error;
+      
+      if (id) fetchTender(id); // Reload to reflect changes
+    } catch (err: any) {
+      console.error(err);
+      alert(`Delete failed: ${err.message}`);
+    } finally {
+      setIsDeletingId(null);
+    }
+  };
   
   const handleUploadExtraDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1414,6 +1443,19 @@ const TenderAuditReport = ({ summary }: { summary: any }) => {
                           {ext && <span className="td-doc-ext">{ext}</span>}
                           
                           <div className="td-doc-actions">
+                            <button
+                              className="td-doc-btn"
+                              style={{ color: "#dc2626", borderColor: "rgba(220, 38, 38, 0.2)" }}
+                              onClick={() => handleDeleteDocument(doc.id, doc.storage_path)}
+                              title="Delete Document"
+                              disabled={isDeletingId === doc.id}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: 4}}>
+                                <polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                              </svg>
+                              {isDeletingId === doc.id ? "Deleting..." : "Delete"}
+                            </button>
+
                             <a
                               href={doc.public_url}
                               download={doc.file_name}
