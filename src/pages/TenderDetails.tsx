@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient"; 
 
@@ -476,6 +476,47 @@ const TenderDetails = () => {
   const [loading, setLoading] = useState(true);
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, SummaryState>>({});
+  
+  const [isUploadingExt, setIsUploadingExt] = useState(false);
+  const fileInputRefExt = useRef<HTMLInputElement>(null);
+  
+  const handleUploadExtraDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !id) return;
+
+    setIsUploadingExt(true);
+    try {
+      const { v4: uuidv4 } = await import("uuid");
+      const ext = file.name.split(".").pop();
+      const path = `tenders/${uuidv4()}.${ext}`;
+
+      const { error: upErr } = await supabase.storage.from("tender-documents").upload(path, file);
+      if (upErr) throw upErr;
+
+      const { data: urlData } = supabase.storage.from("tender-documents").getPublicUrl(path);
+      const publicUrl = urlData?.publicUrl;
+
+      const { error: docErr } = await supabase.from("tender_documents").insert([{
+        tender_id: id,
+        file_name: file.name,
+        public_url: publicUrl,
+        storage_path: path,
+        file_type: ext,
+        file_size: file.size,
+      }]);
+      if (docErr) throw docErr;
+
+      // Refresh tender docs
+      fetchTender(id);
+    } catch (err: any) {
+      console.error(err);
+      alert(`Upload failed: ${err.message}`);
+    } finally {
+      setIsUploadingExt(false);
+      if (fileInputRefExt.current) fileInputRefExt.current.value = "";
+    }
+  };
+
   const llmDebug = (() => {
     try {
       return getLLMDebugInfo();
@@ -1329,10 +1370,26 @@ const TenderAuditReport = ({ summary }: { summary: any }) => {
               </div>
               <span className="td-card-title">Documents</span>
               {tender.tender_documents?.length > 0 && (
-                <span style={{ marginLeft: "auto", fontSize: 12, color: "#94a3b8" }}>
+                <span style={{ marginLeft: 12, fontSize: 12, color: "#94a3b8" }}>
                   {tender.tender_documents.length} file{tender.tender_documents.length !== 1 ? "s" : ""}
                 </span>
               )}
+              <div style={{ marginLeft: "auto" }}>
+                <input 
+                  type="file" 
+                  ref={fileInputRefExt} 
+                  style={{ display: 'none' }} 
+                  onChange={handleUploadExtraDoc} 
+                />
+                <button 
+                  className="td-doc-btn" 
+                  onClick={() => fileInputRefExt.current?.click()}
+                  disabled={isUploadingExt}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: 4}}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  {isUploadingExt ? "Uploading..." : "Add Document"}
+                </button>
+              </div>
             </div>
             <div className="td-card-body">
               {tender.tender_documents?.length > 0 ? (
