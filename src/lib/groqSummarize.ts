@@ -502,6 +502,10 @@ function cleanJsonResponse(raw: string): string {
   // Fix trailing commas: [1,2,] -> [1,2] and {"a":1,} -> {"a":1}
   cleaned = cleaned.replace(/,\s*([\}\]])/g, "$1");
 
+  // Fix unquoted 'unknown' primitives created by hallucinating LLMs
+  // e.g. "pass": unknown -> "pass": "unknown"
+  cleaned = cleaned.replace(/"pass"\s*:\s*unknown\b/gi, '"pass": "unknown"');
+
   // Fix unescaped newlines inside string values (common LLM output error)
   cleaned = repairJsonStrings(cleaned);
 
@@ -834,6 +838,7 @@ If company supporting documents are provided, use them to verify and supplement 
 Respond with ONLY a valid JSON object. No markdown code blocks, no explanation, no text before or after.
 Format:
 {"verdict":"eligible|partial|not-eligible|unknown","summary":"1-2 sentence assessment","checks":[{"criterion":"Name","required":"Requirement","yours":"Company value","pass":true,"note":"Short note"}]}
+Note: For the pass field, output a boolean (true or false). If the threshold is missing, output the exact string "unknown" (with double quotes).
 Each string value must be on one line. Use spaces not newlines inside strings. Escape any quotes in strings with backslash.
 
 Rules:
