@@ -28,6 +28,7 @@ export interface Tender {
 }
 
 export const TENDER_SOURCES: TenderSource[] = [
+  { id: 'saved', name: 'Your saved library', shortName: 'Library', url: '', tier: 'gold', active: true },
   { id: 'cppp', name: 'Central Public Procurement Portal', shortName: 'CPPP', url: 'https://eprocure.gov.in/eprocure/app', tier: 'gold', active: true },
   { id: 'etenders', name: 'eTenders Gov', shortName: 'eTenders', url: 'https://etenders.gov.in/eprocure/app', tier: 'gold', active: true },
   { id: 'gem', name: 'Government e-Marketplace', shortName: 'GeM', url: 'https://gem.gov.in', tier: 'diamond', active: true },
@@ -109,10 +110,4 @@ function generateTender(index: number): Tender {
   };
 }
 
-export const MOCK_TENDERS: Tender[] = Array.from({ length: 48 }, (_, i) => generateTender(i));
-
-export const DEFAULT_KEYWORDS = [
-  'CCTV', 'surveillance', 'security camera', 'IP camera', 'NVR', 'DVR',
-  'access control', 'biometric', 'video analytics', 'intrusion detection',
-  'perimeter security', 'boom barrier', 'bollard', 'turnstile',
-];
+export const MOCK_TENDERS: Tender[] = [];

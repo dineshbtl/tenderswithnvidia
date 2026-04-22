@@ -19,7 +19,7 @@ export function MobileHeader() {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-gold shadow-glow-gold">
             <Shield className="h-4 w-4 text-accent-foreground" />
           </div>
-          <span className="font-display text-sm font-bold text-primary-foreground">BTL Tenders</span>
+          <span className="font-display text-sm font-bold text-primary-foreground">BTL TARA</span>
         </div>
         <button onClick={() => setOpen(!open)} className="text-primary-foreground rounded-xl p-2 hover:bg-sidebar-accent/40 transition-colors">
           {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

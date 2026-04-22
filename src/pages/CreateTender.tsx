@@ -1,6 +1,9 @@
 import React, { useState, ChangeEvent, FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
 import { v4 as uuidv4 } from "uuid";
+import { findExistingLibraryDuplicate } from "@/lib/tenderDedupe";
+import type { ExtractedTenderFields } from "@/lib/groqSummarize";
 
 interface TenderFormData {
   title: string;
@@ -19,6 +22,24 @@ interface TenderFormData {
   required_turnover: string;
   required_experience_years: string;
 }
+
+const formToExtractedFields = (f: TenderFormData): ExtractedTenderFields => ({
+  title: f.title,
+  reference_no: f.reference_no,
+  description: f.description,
+  authority_name: f.authority_name,
+  authority_type: f.authority_type,
+  state: f.state,
+  district: f.district,
+  estimated_value: f.estimated_value,
+  emd_amount: f.emd_amount,
+  tender_fee: f.tender_fee,
+  published_date: f.published_date,
+  bid_end_date: f.bid_end_date,
+  eligibility_criteria: f.eligibility_criteria,
+  required_turnover: f.required_turnover,
+  required_experience_years: f.required_experience_years,
+});
 
 const styles = `
   @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap');
@@ -322,6 +343,7 @@ const styles = `
 `;
 
 const CreateTender: React.FC = () => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState<boolean>(false);
   const [files, setFiles] = useState<File[]>([]);
 
@@ -350,6 +372,16 @@ const CreateTender: React.FC = () => {
     e.preventDefault();
     setLoading(true);
     try {
+      const dup = await findExistingLibraryDuplicate(
+        formToExtractedFields(formData),
+        files.length ? [files[0]] : [],
+      );
+      if (dup) {
+        setLoading(false);
+        navigate(`/tenders/${dup.id}`);
+        return;
+      }
+
       const { data: tender, error: tenderError } = await supabase
         .from("tenders")
         .insert([{
@@ -376,7 +408,7 @@ const CreateTender: React.FC = () => {
         const { data: publicUrlData } = supabase.storage
           .from("tender-files").getPublicUrl(filePath);
 
-        await supabase.from("tender_documents").insert([{
+        const { error: docInsertError } = await supabase.from("tender_documents").insert([{
           tender_id: tender.id,
           file_name: file.name,
           file_type: fileExt,
@@ -384,6 +416,9 @@ const CreateTender: React.FC = () => {
           storage_path: filePath,
           public_url: publicUrlData.publicUrl,
         }]);
+        if (docInsertError) {
+          console.error(`Failed to attach ${file.name}:`, docInsertError);
+        }
       }
 
       alert("Tender created successfully ✅");

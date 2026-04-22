@@ -71,3 +71,23 @@ Yes, you can!
 To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+
+## Local database migrations
+
+Apply SQL migrations in order before running the app against a fresh database.
+
+```sh
+# from repo root; requires psql and DATABASE_URL
+for f in migrations/*.sql; do
+  echo "Applying $f"
+  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+done
+```
+
+Recommended checks before pushing:
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+```

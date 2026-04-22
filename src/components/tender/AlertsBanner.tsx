@@ -1,22 +1,33 @@
 import { AlertTriangle, Clock, TrendingUp, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Tender } from '@/data/mockTenders';
+
+/** Min fields for library-based alerts (no mock portal tenders). */
+export interface LibraryAlertTender {
+  id: string;
+  title: string;
+  bid_end_date: string | null;
+  created_at?: string | null;
+  status: string | null;
+}
 
 interface AlertsBannerProps {
-  tenders: Tender[];
+  tenders: LibraryAlertTender[];
 }
 
 export function AlertsBanner({ tenders }: AlertsBannerProps) {
   const [dismissed, setDismissed] = useState<string[]>([]);
 
-  const urgentTenders = tenders.filter(t => {
-    const closing = new Date(t.closingDate);
+  const urgentTenders = tenders.filter((t) => {
+    if (!t.bid_end_date || (t.status ?? "").toLowerCase() === "junk") return false;
+    const closing = new Date(t.bid_end_date);
     const daysLeft = Math.ceil((closing.getTime() - Date.now()) / 86400000);
-    return daysLeft >= 0 && daysLeft <= 3 && t.status !== 'junk';
+    return daysLeft >= 0 && daysLeft <= 3;
   });
 
-  const newToday = tenders.filter(t => {
-    const pub = new Date(t.publishDate);
+  const newToday = tenders.filter((t) => {
+    const raw = t.created_at;
+    if (!raw) return false;
+    const pub = new Date(raw);
     const today = new Date();
     return pub.toDateString() === today.toDateString();
   });

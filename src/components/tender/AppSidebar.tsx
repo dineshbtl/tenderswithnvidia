@@ -1,18 +1,15 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Globe, Settings, Shield, Zap, FileSliders, Building2, Upload, LogOut, User } from 'lucide-react';
+import { LayoutDashboard, Globe, Settings, Shield, Zap, Building2, Upload, LogOut, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 
 const links = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  
-  { to: '/tenders', icon: FileSliders, label: 'Tenders' },
-  // { to: '/create', icon: Settings, label: 'Create Tender' },
-  { to: '/import', icon: Upload, label: 'AI Agent' },
+  { to: '/import', icon: Upload, label: 'Upload to TARA AI' },
   { to: '/sources', icon: Globe, label: 'Sources' },
   { to: '/keywords', icon: Settings, label: 'Keywords' },
-  // { to: '/company', icon: Building2, label: 'Company Profile' },
+  { to: '/company', icon: Building2, label: 'Company Profile' },
 ];
 
 export function AppSidebar() {
@@ -25,8 +22,8 @@ export function AppSidebar() {
           <Shield className="h-5 w-5 text-accent-foreground" />
         </div>
         <div>
-          <h1 className="font-display text-sm font-bold text-sidebar-foreground tracking-wide">BTL Tenders</h1>
-          <p className="text-[10px] font-mono text-sidebar-foreground/50 uppercase tracking-[0.2em]">Aggregator</p>
+          <h1 className="font-display text-[11px] font-bold text-sidebar-foreground tracking-wide">BTL - TARA</h1>
+          <p className="text-[10px] font-mono text-sidebar-foreground/50 tracking-[0.06em]">Tender Analysis & Recommendation Assistant</p>
         </div>
       </div>
       <nav className="flex-1 space-y-1 px-3 py-5">

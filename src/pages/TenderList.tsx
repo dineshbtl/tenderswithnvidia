@@ -1,640 +1,331 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase } from "../supabaseClient";
-import { useNavigate } from "react-router-dom";
-
-interface Tender {
-  id: string;
-  title: string;
-  reference_no: string;
-  authority_name: string;
-  bid_end_date: string;
-  status: string;
-}
-
-const styles = `
-  @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&display=swap');
-
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-  .tl-root {
-    font-family: 'DM Sans', sans-serif;
-    min-height: 100vh;
-    background: #f5f7fa;
-    color: #1e293b;
-    padding: 48px 24px 80px;
-  }
-
-  .tl-container {
-    max-width: 1100px;
-    margin: 0 auto;
-  }
-
-  /* Header */
-  .tl-header {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    margin-bottom: 32px;
-    border-bottom: 1px solid #e2e8f0;
-    padding-bottom: 28px;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-
-  .tl-header-left {}
-
-  .tl-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(2, 132, 199, 0.08);
-    border: 1px solid rgba(2, 132, 199, 0.2);
-    color: #0284c7;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    padding: 5px 12px;
-    border-radius: 4px;
-    margin-bottom: 12px;
-  }
-
-  .tl-title {
-    font-family: 'DM Serif Display', serif;
-    font-size: 34px;
-    color: #0f172a;
-    line-height: 1.1;
-    margin-bottom: 6px;
-  }
-
-  .tl-subtitle {
-    color: #94a3b8;
-    font-size: 14px;
-    font-weight: 300;
-  }
-
-  .tl-count {
-    background: #f1f5f9;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    padding: 8px 16px;
-    font-size: 13px;
-    color: #64748b;
-    font-weight: 500;
-    white-space: nowrap;
-    align-self: flex-end;
-  }
-
-  .tl-count span {
-    color: #0284c7;
-    font-weight: 700;
-    font-size: 18px;
-    display: block;
-    line-height: 1.1;
-  }
-
-  /* Search / Filter bar */
-  .tl-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 20px;
-    flex-wrap: wrap;
-  }
-
-  .tl-search-wrap {
-    position: relative;
-    flex: 1;
-    min-width: 200px;
-  }
-
-  .tl-search-icon {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: #94a3b8;
-    pointer-events: none;
-  }
-
-  .tl-search {
-    width: 100%;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    color: #1e293b;
-    font-family: 'DM Sans', sans-serif;
-    font-size: 14px;
-    padding: 9px 14px 9px 38px;
-    outline: none;
-    transition: border-color 0.15s, box-shadow 0.15s;
-  }
-
-  .tl-search::placeholder { color: #cbd5e1; }
-  .tl-search:focus {
-    border-color: #0284c7;
-    box-shadow: 0 0 0 3px rgba(2,132,199,0.08);
-  }
-
-  .tl-filter-select {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    color: #64748b;
-    font-family: 'DM Sans', sans-serif;
-    font-size: 13px;
-    font-weight: 500;
-    padding: 9px 14px;
-    outline: none;
-    cursor: pointer;
-    transition: border-color 0.15s;
-  }
-
-  .tl-filter-select:focus { border-color: #0284c7; }
-
-  /* Table card */
-  .tl-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.04);
-  }
-
-  .tl-table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-
-  .tl-table thead tr {
-    background: #f8fafc;
-    border-bottom: 1px solid #e2e8f0;
-  }
-
-  .tl-table th {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #94a3b8;
-    padding: 13px 18px;
-    text-align: left;
-    white-space: nowrap;
-  }
-
-  .tl-table tbody tr {
-    border-bottom: 1px solid #f1f5f9;
-    cursor: pointer;
-    transition: background 0.12s;
-  }
-
-  .tl-table tbody tr:last-child { border-bottom: none; }
-
-  .tl-table tbody tr:hover { background: #f0f9ff; }
-
-  .tl-table td {
-    padding: 15px 18px;
-    font-size: 14px;
-    color: #374151;
-    vertical-align: middle;
-  }
-
-  .tl-title-cell {
-    font-weight: 500;
-    color: #0f172a !important;
-    max-width: 280px;
-  }
-
-  .tl-title-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: block;
-  }
-
-  .tl-ref {
-    font-family: 'DM Mono', 'Courier New', monospace;
-    font-size: 12px !important;
-    color: #64748b !important;
-    background: #f1f5f9;
-    border-radius: 4px;
-    padding: 3px 7px;
-    display: inline-block;
-  }
-
-  .tl-date {
-    color: #64748b !important;
-    font-size: 13px !important;
-  }
-
-  .tl-date-overdue { color: #ef4444 !important; font-weight: 500; }
-
-  .tl-chevron {
-    color: #cbd5e1;
-    transition: color 0.12s, transform 0.12s;
-    display: flex;
-    align-items: center;
-  }
-
-  .tl-table tbody tr:hover .tl-chevron {
-    color: #0284c7;
-    transform: translateX(2px);
-  }
-
-  /* Status badges */
-  .tl-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    padding: 4px 9px;
-    border-radius: 999px;
-    white-space: nowrap;
-  }
-
-  .tl-status::before {
-    content: '';
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-
-  .tl-status-active    { background: #dcfce7; color: #16a34a; }
-  .tl-status-closed    { background: #fee2e2; color: #dc2626; }
-  .tl-status-draft     { background: #f1f5f9; color: #64748b; }
-  .tl-status-pending   { background: #fef9c3; color: #ca8a04; }
-  .tl-status-cancelled { background: #fde8d8; color: #ea580c; }
-  .tl-status-default   { background: #f1f5f9; color: #64748b; }
-
-  /* Empty state */
-  .tl-empty {
-    padding: 72px 24px;
-    text-align: center;
-    color: #94a3b8;
-  }
-
-  .tl-empty-icon {
-    width: 48px;
-    height: 48px;
-    background: #f1f5f9;
-    border-radius: 12px;
-    margin: 0 auto 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .tl-empty-title {
-    font-size: 15px;
-    font-weight: 600;
-    color: #64748b;
-    margin-bottom: 4px;
-  }
-
-  .tl-empty-sub {
-    font-size: 13px;
-    color: #94a3b8;
-  }
-
-  /* Loading skeleton */
-  .tl-skeleton-row td {
-    padding: 18px 18px;
-  }
-
-  .tl-skeleton-bar {
-    height: 12px;
-    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-    background-size: 200% 100%;
-    border-radius: 6px;
-    animation: shimmer 1.4s infinite;
-  }
-
-  @keyframes shimmer {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
-  }
-
-  /* Footer */
-  .tl-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 18px;
-    border-top: 1px solid #f1f5f9;
-    background: #f8fafc;
-    font-size: 12px;
-    color: #94a3b8;
-  }
-
-  @media (max-width: 640px) {
-    .tl-title { font-size: 26px; }
-    .tl-table th:nth-child(3),
-    .tl-table td:nth-child(3) { display: none; }
-    .tl-table th:last-child,
-    .tl-table td:last-child { display: none; }
-  }
-`;
-
-const statusClass = (status: string) => {
-  const s = status?.toLowerCase();
-  if (s === "active" || s === "open") return "tl-status tl-status-active";
-  if (s === "closed") return "tl-status tl-status-closed";
-  if (s === "draft") return "tl-status tl-status-draft";
-  if (s === "pending") return "tl-status tl-status-pending";
-  if (s === "cancelled") return "tl-status tl-status-cancelled";
-  return "tl-status tl-status-default";
-};
-
-const formatDate = (dateStr: string) => {
-  if (!dateStr) return { label: "—", overdue: false };
-  const date = new Date(dateStr);
-  const now = new Date();
-  const overdue = date < now;
-  return { label: date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }), overdue };
-};
+import {
+  FileText,
+  AlertTriangle,
+  CheckCircle,
+  Clock,
+  Search,
+  SlidersHorizontal,
+  X,
+  Sparkles,
+} from "lucide-react";
+import { StatCard } from "@/components/tender/StatCard";
+import { SavedTendersTable, type SavedTenderRow } from "@/components/tender/SavedTendersTable";
+import { useAuth } from "@/contexts/AuthContext";
+import { logActivity } from "@/lib/activityLog";
 
 const TenderList = () => {
-  const [tenders, setTenders] = useState<Tender[]>([]);
+  const { user } = useAuth();
+  const [tenders, setTenders] = useState<SavedTenderRow[]>([]);
+  const [archiveActivity, setArchiveActivity] = useState<Array<{ id: string; action: string; created_at: string; metadata: Record<string, unknown> | null; entity_id: string | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [scraping, setScraping] = useState(false);
-  const [scrapeProgress, setScrapeProgress] = useState("");
-  const [scrapeError, setScrapeError] = useState("");
-  const [scrapeKeyword, setScrapeKeyword] = useState("cctv");
-  const [showLogs, setShowLogs] = useState(false);
-  const [logs, setLogs] = useState<string[]>([]);
-  const navigate = useNavigate();
+  const [viewMode, setViewMode] = useState<"active" | "archive">("active");
+  const [deletingTenderIds, setDeletingTenderIds] = useState<Set<string>>(new Set());
+  const superAdminEmails = String(import.meta.env.VITE_SUPERADMIN_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  const roleFromMetadata =
+    (user?.user_metadata?.role as string | undefined) ||
+    (user?.app_metadata?.role as string | undefined) ||
+    "";
+  const rolesFromMetadata = Array.isArray(user?.app_metadata?.roles) ? (user?.app_metadata?.roles as unknown[]) : [];
+  const isSuperAdmin =
+    roleFromMetadata.toLowerCase() === "superadmin" ||
+    rolesFromMetadata.some((r) => String(r).toLowerCase() === "superadmin") ||
+    (!!user?.email && superAdminEmails.includes(user.email.toLowerCase())) ||
+    import.meta.env.DEV;
 
   useEffect(() => {
     fetchTenders();
-  }, []);
+  }, [viewMode, isSuperAdmin]);
 
   const fetchTenders = async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("tenders")
-      .select("id, title, reference_no, authority_name, bid_end_date, status")
-      .order("created_at", { ascending: false });
+    let data: SavedTenderRow[] | null = null;
+    let error: { message: string } | null = null;
+    const baseCols = "id, title, reference_no, authority_name, bid_end_date, status, created_at, deleted_at";
+
+    try {
+      let query = supabase.from("tenders").select(baseCols).order("created_at", { ascending: false });
+      query = viewMode === "archive" ? query.not("deleted_at", "is", null) : query.is("deleted_at", null);
+      const res = await query;
+      data = res.data as SavedTenderRow[] | null;
+      error = res.error ? { message: res.error.message } : null;
+    } catch (e: any) {
+      error = { message: e?.message || "Failed to load tenders" };
+    }
+
+    // Backward-compatible fallback if `deleted_at` column is not applied yet.
+    if (error?.message?.toLowerCase().includes("deleted_at")) {
+      const fallback = await supabase
+        .from("tenders")
+        .select("id, title, reference_no, authority_name, bid_end_date, status, created_at")
+        .order("created_at", { ascending: false });
+      data = (fallback.data || []) as SavedTenderRow[];
+      error = fallback.error ? { message: fallback.error.message } : null;
+    }
 
     if (error) console.error(error);
     else setTenders(data || []);
+
+    if (viewMode === "archive" && isSuperAdmin) {
+      const { data: logs } = await supabase
+        .from("activity_log")
+        .select("id, action, created_at, metadata, entity_id")
+        .eq("entity_type", "tender")
+        .in("action", ["tender_archived", "tender_restored"])
+        .order("created_at", { ascending: false })
+        .limit(100);
+      setArchiveActivity((logs || []) as Array<{ id: string; action: string; created_at: string; metadata: Record<string, unknown> | null; entity_id: string | null }>);
+    } else {
+      setArchiveActivity([]);
+    }
     setLoading(false);
   };
 
-  const handleScrape = async () => {
-    if (!scrapeKeyword.trim()) return;
-    setScraping(true);
-    setScrapeProgress("Initializing scraper...");
-    setScrapeError("");
-    setLogs([]);
-    setShowLogs(true);
-    
-    try {
-      const response = await fetch("/api/scrape", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keyword: scrapeKeyword })
-      });
-      
-      if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.error || "Failed to start scraping");
-      }
-      
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder("utf-8");
-      
-      if (!reader) throw new Error("No readable stream");
-      
-      let chunkBuffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        
-        chunkBuffer += decoder.decode(value, { stream: true });
-        const lines = chunkBuffer.split('\\n');
-        
-        // Keep the last incomplete line in the buffer
-        chunkBuffer = lines.pop() || "";
-        
-        lines.forEach(line => {
-          if (line.startsWith("data: ")) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.log) {
-                setScrapeProgress(data.log);
-                setLogs(prev => [...prev, data.log]);
-              }
-              if (data.error) {
-                setScrapeError(data.error);
-                setLogs(prev => [...prev, "ERROR: " + data.error]);
-              }
-              if (data.done) {
-                setScrapeProgress("Done ✓");
-                setScraping(false);
-                fetchTenders(); // Refresh list
-              }
-            } catch (e) {
-              // ignore parse error
-            }
-          }
-        });
-      }
-    } catch (err) {
-      setScrapeError((err as Error).message);
-      setScraping(false);
+  const handleArchiveTender = async (tender: SavedTenderRow) => {
+    const { error } = await supabase.from("tenders").update({ deleted_at: new Date().toISOString() }).eq("id", tender.id);
+    if (error) {
+      alert(`Archive failed: ${error.message}`);
+      return;
     }
+    await logActivity("tender_archived", "tender", tender.id, { title: tender.title });
+    await fetchTenders();
   };
 
-  const filtered = tenders.filter((t) => {
-    const matchSearch =
-      t.title?.toLowerCase().includes(search.toLowerCase()) ||
-      t.reference_no?.toLowerCase().includes(search.toLowerCase()) ||
-      t.authority_name?.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = statusFilter === "all" || t.status?.toLowerCase() === statusFilter;
-    return matchSearch && matchStatus;
-  });
+  const handleRestoreTender = async (tender: SavedTenderRow) => {
+    if (!window.confirm("Restore this archived tender row?")) return;
+    const { error } = await supabase.from("tenders").update({ deleted_at: null }).eq("id", tender.id);
+    if (error) {
+      alert(`Restore failed: ${error.message}`);
+      return;
+    }
+    await logActivity("tender_restored", "tender", tender.id, { title: tender.title });
+    await fetchTenders();
+  };
 
-  const uniqueStatuses = Array.from(new Set(tenders.map((t) => t.status).filter(Boolean)));
+  const handleDeleteTenderPermanently = async (tender: SavedTenderRow) => {
+    if (!window.confirm("Delete this tender permanently? This cannot be undone.")) return;
+    setDeletingTenderIds((prev) => {
+      const next = new Set(prev);
+      next.add(tender.id);
+      return next;
+    });
+    window.setTimeout(() => {
+      setDeletingTenderIds((prev) => {
+        const next = new Set(prev);
+        next.delete(tender.id);
+        return next;
+      });
+    }, 3000);
+
+    const { error } = await supabase.from("tenders").delete().eq("id", tender.id);
+    if (error) {
+      alert(`Delete failed: ${error.message}`);
+      return;
+    }
+    await logActivity("tender_deleted", "tender", tender.id, { title: tender.title });
+    await fetchTenders();
+  };
+
+  const filtered = useMemo(() => {
+    return tenders.filter((t) => {
+      const matchSearch =
+        t.title?.toLowerCase().includes(search.toLowerCase()) ||
+        t.reference_no?.toLowerCase().includes(search.toLowerCase()) ||
+        t.authority_name?.toLowerCase().includes(search.toLowerCase());
+      const matchStatus =
+        statusFilter === "all" || t.status?.toLowerCase() === statusFilter;
+      return matchSearch && matchStatus;
+    });
+  }, [tenders, search, statusFilter]);
+
+  const uniqueStatuses = Array.from(
+    new Set(tenders.map((t) => t.status).filter(Boolean))
+  ) as string[];
+
+  const stats = useMemo(() => {
+    const now = Date.now();
+    const weekMs = 7 * 86400000;
+    let active = 0;
+    let closingSoon = 0;
+    let overdue = 0;
+    for (const t of tenders) {
+      const s = t.status?.toLowerCase();
+      if (s === "active" || s === "open") active++;
+      if (t.bid_end_date) {
+        const end = new Date(t.bid_end_date).getTime();
+        if (end < now) overdue++;
+        else if (end - now <= weekMs) closingSoon++;
+      }
+    }
+    return { total: tenders.length, active, closingSoon, overdue };
+  }, [tenders]);
+
+  const hasFilters = search || statusFilter !== "all";
 
   return (
-    <>
-      <style>{styles}</style>
-      <div className="tl-root">
-        <div className="tl-container">
-
-          {/* Header */}
-          <div className="tl-header">
-            <div className="tl-header-left">
-              <div className="tl-badge">Procurement</div>
-              <h1 className="tl-title">Tender List</h1>
-              <p className="tl-subtitle">Browse and manage all published tender listings.</p>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "10px" }}>
-              <div className="tl-count">
-                <span>{filtered.length}</span>
-                {filtered.length === tenders.length ? "Total tenders" : `of ${tenders.length} tenders`}
-              </div>
-              
-              <div style={{ display: "flex", gap: "8px", alignItems: "center", background: "#fff", padding: "6px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
-                <input 
-                  type="text" 
-                  value={scrapeKeyword}
-                  onChange={e => setScrapeKeyword(e.target.value)}
-                  placeholder="Keyword (e.g. cctv)" 
-                  style={{ border: "none", outline: "none", background: "#f1f5f9", padding: "8px 12px", borderRadius: "6px", fontSize: "13px", width: "140px", fontFamily: "inherit" }}
-                  disabled={scraping}
-                />
-                <button
-                  onClick={handleScrape}
-                  disabled={scraping || !scrapeKeyword.trim()}
-                  style={{
-                    display: "inline-flex", alignItems: "center", gap: "6px",
-                    background: scraping ? "#cbd5e1" : "linear-gradient(135deg, #7c3aed, #0284c7)",
-                    color: "#fff", border: "none", padding: "8px 16px", borderRadius: "6px",
-                    fontSize: "13px", fontWeight: 600, cursor: scraping ? "not-allowed" : "pointer", fontFamily: "inherit"
-                  }}
-                >
-                  {scraping ? (
-                    <><span style={{ width: 12, height: 12, border: "2px solid rgba(255,255,255,0.3)", borderTopColor: "#fff", borderRadius: "50%", display: "inline-block", animation: "spin 0.6s linear infinite" }} /> Scraping...</>
-                  ) : "Run Scraper"}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Scraper Logs Panel */}
-          {showLogs && (
-            <div style={{ marginBottom: 20, background: "#0f172a", borderRadius: 8, overflow: "hidden" }}>
-              <div style={{ padding: "10px 16px", background: "#1e293b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ color: "#fff", fontSize: 13, fontWeight: 600 }}>Scraper Progress: {scrapeProgress}</span>
-                <div style={{ display: "flex", gap: 10 }}>
-                  {scrapeError && <span style={{ color: "#f87171", fontSize: 13 }}>{scrapeError}</span>}
-                  <button onClick={() => setShowLogs(false)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 16 }}>×</button>
-                </div>
-              </div>
-              <div style={{ padding: "16px", maxHeight: "250px", overflowY: "auto", fontFamily: "monospace", fontSize: 12, color: "#a5b4fc", lineHeight: 1.5 }}>
-                {logs.length === 0 && <span style={{ color: "#64748b" }}>Waiting for scraper to start...</span>}
-                {logs.map((log, i) => <div key={i} style={{ color: log.includes("ERROR") || log.includes("✗") ? "#fca5a5" : log.includes("✓") || log.includes("+") ? "#86efac" : "inherit" }}>{log}</div>)}
-              </div>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between animate-fade-in">
+        <div>
+          <h1 className="font-display text-2xl lg:text-3xl font-bold text-gradient-navy">
+            Your tenders
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Saved in your library — open a row for full detail, documents, and AI
+            checks
+          </p>
+        </div>
+        <div className="flex flex-col items-stretch sm:items-end gap-3">
+          {isSuperAdmin && (
+            <div className="inline-flex rounded-xl border border-border/60 bg-card p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("active")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${viewMode === "active" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+              >
+                Active
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("archive")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${viewMode === "archive" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+              >
+                Archive
+              </button>
             </div>
           )}
-
-          {/* Toolbar */}
-          <div className="tl-toolbar">
-            <div className="tl-search-wrap">
-              <svg className="tl-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-              </svg>
-              <input
-                className="tl-search"
-                placeholder="Search by title, reference, or authority…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <select
-              className="tl-filter-select"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="all">All Statuses</option>
-              {uniqueStatuses.map((s) => (
-                <option key={s} value={s.toLowerCase()}>{s}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Table */}
-          <div className="tl-card">
-            <table className="tl-table">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Reference</th>
-                  <th>Authority</th>
-                  <th>Bid End Date</th>
-                  <th>Status</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i} className="tl-skeleton-row">
-                      <td><div className="tl-skeleton-bar" style={{ width: "70%" }} /></td>
-                      <td><div className="tl-skeleton-bar" style={{ width: "55%" }} /></td>
-                      <td><div className="tl-skeleton-bar" style={{ width: "60%" }} /></td>
-                      <td><div className="tl-skeleton-bar" style={{ width: "45%" }} /></td>
-                      <td><div className="tl-skeleton-bar" style={{ width: "40%" }} /></td>
-                      <td></td>
-                    </tr>
-                  ))
-                ) : filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={6}>
-                      <div className="tl-empty">
-                        <div className="tl-empty-icon">
-                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
-                          </svg>
-                        </div>
-                        <div className="tl-empty-title">No tenders found</div>
-                        <div className="tl-empty-sub">Try adjusting your search or filter criteria.</div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  filtered.map((tender) => {
-                    const date = formatDate(tender.bid_end_date);
-                    return (
-                      <tr key={tender.id} onClick={() => navigate(`/tenders/${tender.id}`)}>
-                        <td className="tl-title-cell">
-                          <span className="tl-title-text">{tender.title}</span>
-                        </td>
-                        <td>
-                          <span className="tl-ref">{tender.reference_no || "—"}</span>
-                        </td>
-                        <td>{tender.authority_name || "—"}</td>
-                        <td>
-                          <span className={`tl-date ${date.overdue ? "tl-date-overdue" : ""}`}>
-                            {date.label}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={statusClass(tender.status)}>
-                            {tender.status || "Unknown"}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="tl-chevron">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="9 18 15 12 9 6"/>
-                            </svg>
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-            {!loading && filtered.length > 0 && (
-              <div className="tl-footer">
-                <span>Showing {filtered.length} record{filtered.length !== 1 ? "s" : ""}</span>
-                <span>Click a row to view details</span>
-              </div>
-            )}
-          </div>
-
+          <Link
+            to="/import"
+            className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-gradient-gold px-5 py-3 text-sm font-bold text-accent-foreground shadow-glow-gold transition-all hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <Sparkles className="h-4 w-4" aria-hidden />
+            Upload to TARA AI
+          </Link>
         </div>
       </div>
-    </>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          title="Total"
+          value={loading ? "—" : stats.total}
+          icon={FileText}
+          variant="gold"
+        />
+        <StatCard
+          title="Active / open"
+          value={loading ? "—" : stats.active}
+          icon={CheckCircle}
+          variant="success"
+        />
+        <StatCard
+          title="Closing ≤7 days"
+          value={loading ? "—" : stats.closingSoon}
+          icon={Clock}
+          variant="info"
+        />
+        <StatCard
+          title="Past deadline"
+          value={loading ? "—" : stats.overdue}
+          icon={AlertTriangle}
+          variant="gold"
+        />
+      </div>
+
+      <div className="glass-card rounded-2xl border border-border/50 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              placeholder="Search by title, reference, or authority…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-xl border border-input bg-background/60 py-3 pl-11 pr-4 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/30 transition-all"
+            />
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <SlidersHorizontal className="h-4 w-4 text-muted-foreground shrink-0" />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-xl border border-input bg-background/60 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all min-w-[140px]"
+            >
+              <option value="all">All statuses</option>
+              {uniqueStatuses.map((s) => (
+                <option key={s} value={s.toLowerCase()}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("all");
+                }}
+                className="rounded-xl border border-input bg-background/60 p-3 text-muted-foreground transition-all hover:text-destructive hover:border-destructive/30"
+                aria-label="Clear filters"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-xs font-mono text-muted-foreground">
+        Showing{" "}
+        <span className="font-bold text-foreground">{filtered.length}</span> of{" "}
+        {tenders.length} tenders
+      </p>
+
+      {loading ? (
+        <div className="glass-card rounded-2xl border border-border/50 p-12 flex flex-col items-center gap-3">
+          <div className="h-10 w-10 rounded-full border-2 border-accent/30 border-t-accent animate-spin" />
+          <p className="text-sm text-muted-foreground">Loading your tenders…</p>
+        </div>
+      ) : (
+        <SavedTendersTable
+          tenders={filtered}
+          showArchiveActions={isSuperAdmin}
+          onArchive={viewMode === "active" ? handleArchiveTender : undefined}
+          onRestore={viewMode === "archive" ? handleRestoreTender : undefined}
+          onDeletePermanent={isSuperAdmin ? handleDeleteTenderPermanently : undefined}
+          deletingTenderIds={deletingTenderIds}
+        />
+      )}
+
+      {isSuperAdmin && viewMode === "archive" && (
+        <div className="glass-card rounded-2xl border border-border/50 p-4">
+          <h3 className="text-sm font-bold text-foreground">Archive activity log</h3>
+          <div className="mt-3 space-y-2">
+            {archiveActivity.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No archive activity yet.</p>
+            ) : (
+              archiveActivity.map((entry) => (
+                <div key={entry.id} className="rounded-lg border border-border/40 bg-muted/20 px-3 py-2 text-xs">
+                  <span className="font-semibold text-foreground">{entry.action.replace("_", " ")}</span>{" "}
+                  <span className="text-muted-foreground">
+                    · {new Date(entry.created_at).toLocaleString("en-IN")}
+                  </span>
+                  <div className="text-muted-foreground mt-0.5">
+                    {String((entry.metadata?.title as string | undefined) || "Untitled tender")}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 

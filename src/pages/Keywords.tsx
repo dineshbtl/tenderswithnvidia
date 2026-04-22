@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { Plus, X, Tag, Sparkles } from 'lucide-react';
-import { DEFAULT_KEYWORDS } from '@/data/mockTenders';
-
 export default function Keywords() {
-  const [keywords, setKeywords] = useState(DEFAULT_KEYWORDS);
+  const [keywords, setKeywords] = useState<string[]>([]);
   const [input, setInput] = useState('');
 
   const addKeyword = () => {

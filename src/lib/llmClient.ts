@@ -1,11 +1,22 @@
 /**
- * Shared LLM client: Groq (cloud) or local Ollama.
- * Set VITE_USE_OLLAMA=true to use Ollama on this machine (default http://localhost:11434).
+ * Shared LLM client: Groq (cloud) and/or local Ollama.
+ *
+ * Supports **per-task provider routing** via env vars so fast cloud calls
+ * (extract, summarize) can coexist with local-only tasks (eligibility):
+ *
+ *   VITE_LLM_EXTRACT=groq        # field extraction → Groq (fast)
+ *   VITE_LLM_SUMMARIZE=groq      # summarization   → Groq (fast)
+ *   VITE_LLM_ELIGIBILITY=ollama  # eligibility      → Ollama (private)
+ *
+ * When a per-task var is unset the global VITE_USE_OLLAMA toggle applies.
  */
 
 const OLLAMA_DEFAULT_BASE = "http://localhost:11434";
-const OLLAMA_DEFAULT_MODEL = "llama3.2";
+const OLLAMA_DEFAULT_MODEL = "gpt-oss:20b";
 const GROQ_DEFAULT_MODEL = "llama-3.3-70b-versatile";
+const GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+
+export type LLMTask = "extract" | "classify" | "summarize" | "eligibility" | "analyze" | "general";
 
 function formatOllamaHttpError(response: Response, body: string): string {
   const statusLine = [response.status, response.statusText].filter(Boolean).join(" ");
@@ -53,6 +64,7 @@ export interface LLMConfig {
   model: string;
   baseUrl?: string;
   apiKey?: string;
+  apiKeys?: string[];
 }
 
 export interface LLMDebugInfo {
@@ -62,35 +74,81 @@ export interface LLMDebugInfo {
   browserHost?: string;
 }
 
-/**
- * Resolves which LLM to use from env.
- * Ollama is used when VITE_USE_OLLAMA is set to "true" (case-insensitive).
- */
-export function getLLMConfig(): LLMConfig {
-  const useOllama = (import.meta.env.VITE_USE_OLLAMA ?? "").toString().toLowerCase() === "true";
-
-  if (useOllama) {
-    const rawBaseUrl = (import.meta.env.VITE_OLLAMA_BASE_URL ?? OLLAMA_DEFAULT_BASE)
-      .toString()
-      .trim();
-
-    // Support Vite proxy path (/ollama) for browser-based dev.
-    // Keep /ollama as-is for the client so the Vite proxy layer handles cross-origin routing.
-    let baseUrl = rawBaseUrl;
-    if (baseUrl !== "/ollama") {
-      baseUrl = baseUrl.replace(/\/$/, "");
-    }
-
-    const model = (import.meta.env.VITE_OLLAMA_MODEL ?? OLLAMA_DEFAULT_MODEL).toString().trim();
-    return { provider: "ollama", model, baseUrl };
+function buildOllamaConfig(): LLMConfig {
+  const rawBaseUrl = (import.meta.env.VITE_OLLAMA_BASE_URL ?? OLLAMA_DEFAULT_BASE)
+    .toString()
+    .trim();
+  let baseUrl = rawBaseUrl;
+  if (baseUrl !== "/ollama") {
+    baseUrl = baseUrl.replace(/\/$/, "");
   }
+  const model = (import.meta.env.VITE_OLLAMA_MODEL ?? OLLAMA_DEFAULT_MODEL).toString().trim();
+  return { provider: "ollama", model, baseUrl };
+}
 
-  const apiKey = import.meta.env.VITE_GROQ_API_KEY;
-  if (!apiKey || apiKey === "your-groq-api-key-here") {
+function buildGroqConfig(): LLMConfig {
+  const parseKeys = (input: unknown): string[] =>
+    String(input ?? "")
+      .split(/[,\n]/)
+      .map((k) => k.trim())
+      .filter(Boolean)
+      .filter((k) => k !== "your-groq-api-key-here" && k !== "your-groq-key");
+
+  const multiKeys = parseKeys(import.meta.env.VITE_GROQ_API_KEYS).slice(0, 5);
+  const singleKey = parseKeys(import.meta.env.VITE_GROQ_API_KEY);
+  const allKeys = [...new Set([...multiKeys, ...singleKey])];
+  const apiKey = allKeys[0];
+  if (!apiKey) {
     throw new Error("GROQ_KEY_MISSING");
   }
+  // VITE_* variables are bundled into the browser app and are not secret.
+  // For protected keys, route LLM calls via a backend/edge function.
   const model = (import.meta.env.VITE_GROQ_MODEL ?? GROQ_DEFAULT_MODEL).toString().trim();
-  return { provider: "groq", model, apiKey };
+  return { provider: "groq", model, apiKey, apiKeys: allKeys };
+}
+
+/** Per-task env key map (e.g. "extract" → VITE_LLM_EXTRACT). */
+const TASK_ENV_MAP: Record<LLMTask, string> = {
+  extract: "VITE_LLM_EXTRACT",
+  classify: "VITE_LLM_CLASSIFY",
+  summarize: "VITE_LLM_SUMMARIZE",
+  eligibility: "VITE_LLM_ELIGIBILITY",
+  analyze: "VITE_LLM_ANALYZE",
+  general: "VITE_LLM_GENERAL",
+};
+
+/**
+ * Resolves which LLM to use.
+ *
+ * Priority:
+ *  1. Per-task override  (VITE_LLM_EXTRACT=groq / ollama)
+ *  2. Global toggle      (VITE_USE_OLLAMA=true → Ollama, else Groq)
+ */
+export function getLLMConfig(task: LLMTask = "general"): LLMConfig {
+  const envKey = TASK_ENV_MAP[task];
+  const override = envKey
+    ? (import.meta.env[envKey] ?? "").toString().toLowerCase().trim()
+    : "";
+
+  if (override === "groq") return buildGroqConfig();
+  if (override === "ollama") return buildOllamaConfig();
+
+  const useOllama = (import.meta.env.VITE_USE_OLLAMA ?? "").toString().toLowerCase() === "true";
+  return useOllama ? buildOllamaConfig() : buildGroqConfig();
+}
+
+/**
+ * Returns Groq Vision config for OCR (Llama 4 Scout).
+ * Returns null when no Groq API key is configured.
+ */
+export function getGroqVisionConfig(): { apiKey: string; model: string } | null {
+  try {
+    const cfg = buildGroqConfig();
+    if (!cfg.apiKey) return null;
+    return { apiKey: cfg.apiKey, model: GROQ_VISION_MODEL };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -113,9 +171,18 @@ export function requireLLMConfig(): LLMConfig {
  */
 export function getLLMDebugInfo(): LLMDebugInfo {
   const cfg = getLLMConfig();
+  const extractCfg = getLLMConfig("extract");
+  const summarizeCfg = getLLMConfig("summarize");
+  const eligibilityCfg = getLLMConfig("eligibility");
+  const perTask =
+    extractCfg.provider !== cfg.provider ||
+    summarizeCfg.provider !== cfg.provider ||
+    eligibilityCfg.provider !== cfg.provider
+      ? ` | extract→${extractCfg.provider} summarize→${summarizeCfg.provider} eligibility→${eligibilityCfg.provider}`
+      : "";
   return {
     provider: cfg.provider,
-    model: cfg.model,
+    model: cfg.model + perTask,
     baseUrl: cfg.baseUrl,
     browserHost: typeof window !== "undefined" ? window.location.host : undefined,
   };
@@ -126,23 +193,74 @@ export interface LLMChatBody {
   messages: { role: "user" | "assistant" | "system"; content: string }[];
   temperature?: number;
   max_tokens?: number;
+  task?: LLMTask;
+}
+
+/**
+ * Checks if Ollama is reachable and the target model is available.
+ * Returns { ready, message } — useful for showing loading state in UI.
+ */
+export async function checkOllamaReady(task: LLMTask = "general"): Promise<{ ready: boolean; message: string }> {
+  try {
+    const config = getLLMConfig(task);
+    if (config.provider !== "ollama") return { ready: true, message: "Using cloud provider" };
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${config.baseUrl}/api/tags`, { signal: controller.signal });
+    clearTimeout(timeout);
+
+    if (!res.ok) return { ready: false, message: `Ollama not responding (${res.status})` };
+
+    const data = await res.json() as { models?: Array<{ name?: string }> };
+    const models = (data.models ?? []).map((m) => m.name ?? "").filter(Boolean);
+    const modelBase = config.model.split(":")[0];
+    const found = models.some((n) => n === config.model || n.startsWith(modelBase + ":"));
+
+    if (!found) {
+      return { ready: false, message: `Model "${config.model}" not installed. Run: ollama pull ${config.model}` };
+    }
+    return { ready: true, message: `Model ${config.model} ready` };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.includes("abort")) return { ready: false, message: "Ollama not reachable (timeout)" };
+    return { ready: false, message: `Ollama not reachable: ${msg}` };
+  }
 }
 
 /**
  * Sends a chat completion request to the configured provider (Groq or Ollama).
- * Uses the same OpenAI-compatible request/response shape.
  */
 export async function llmChat(
   body: LLMChatBody,
   maxRetries = 3
 ): Promise<Response> {
-  const config = getLLMConfig();
+  const config = getLLMConfig(body.task ?? "general");
   const model = body.model ?? config.model;
-  const payload = {
+  const temperature = body.temperature ?? 0.2;
+  /** Stabilize repeated runs when temperature is ~0 (same prompt → same output on many backends). */
+  const useDeterministicSeed = temperature <= 0.01;
+  const basePayload: Record<string, unknown> = {
     model,
     messages: body.messages,
-    temperature: body.temperature ?? 0.2,
+    temperature,
     max_tokens: body.max_tokens ?? 2048,
+  };
+  if (useDeterministicSeed) {
+    basePayload.seed = 42;
+  }
+
+  const needsStructuredJson =
+    body.task === "eligibility" ||
+    body.task === "classify" ||
+    body.task === "summarize" ||
+    body.task === "extract";
+  const buildGroqPayload = (forceJsonObject: boolean): Record<string, unknown> => {
+    const p: Record<string, unknown> = { ...basePayload };
+    if (forceJsonObject && needsStructuredJson) {
+      p.response_format = { type: "json_object" };
+    }
+    return p;
   };
 
   if (config.provider === "ollama") {
@@ -150,15 +268,19 @@ export async function llmChat(
     // path is known to return 500 with an empty body on some versions/models.
     const url = `${config.baseUrl}/api/chat`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const ollamaBody = {
+    const ollamaBody: Record<string, unknown> = {
       model,
-      messages: payload.messages,
+      messages: body.messages,
       stream: false as const,
       options: {
-        temperature: payload.temperature,
-        num_predict: payload.max_tokens,
+        temperature,
+        num_predict: body.max_tokens ?? 2048,
+        ...(useDeterministicSeed ? { seed: 42, top_p: 0.95 } : {}),
       },
     };
+    if (body.task === "extract" || body.task === "classify" || body.task === "eligibility" || body.task === "summarize") {
+      ollamaBody.format = "json";
+    }
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       let response: Response;
@@ -190,8 +312,7 @@ export async function llmChat(
         if (/model .* not found/i.test(rawText)) {
           let available = "";
           try {
-            const tagsRes = await fetch(`${config.baseUrl}
-              /tags`);
+            const tagsRes = await fetch(`${config.baseUrl}/api/tags`);
             if (tagsRes.ok) {
               const tags = await tagsRes.json();
               const models = Array.isArray(tags?.models)
@@ -211,7 +332,7 @@ export async function llmChat(
       }
 
       let data: {
-        message?: { content?: string };
+        message?: { content?: string; thinking?: string; reasoning?: string };
         error?: string | { message?: string };
       };
       try {
@@ -249,7 +370,21 @@ export async function llmChat(
         throw new Error(`Ollama API error: ${errMsg}`);
       }
 
-      const content = data.message?.content ?? "";
+      const msg = data.message;
+      let content = (msg?.content ?? "").trim();
+      const thinking = typeof msg?.thinking === "string" ? msg.thinking.trim() : "";
+      const reasoning = typeof msg?.reasoning === "string" ? msg.reasoning.trim() : "";
+      if (!content && thinking) {
+        console.warn(
+          "[llmChat] Using message.thinking as content (empty assistant content — common with Qwen thinking models).",
+        );
+        content = thinking;
+      } else if (!content && reasoning) {
+        console.warn(
+          "[llmChat] Using message.reasoning as content (Ollama OpenAI-compat / some Qwen builds).",
+        );
+        content = reasoning;
+      }
       const openAiShaped = JSON.stringify({
         choices: [{ message: { content } }],
       });
@@ -263,29 +398,96 @@ export async function llmChat(
 
   // Groq
   const url = "https://api.groq.com/openai/v1/chat/completions";
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${config.apiKey}`,
-  };
+  const configuredKeys = config.apiKeys?.length
+    ? config.apiKeys
+    : config.apiKey
+      ? [config.apiKey]
+      : [];
+  if (!configuredKeys.length) throw new Error("GROQ_KEY_MISSING");
 
+  const shouldFailover = (status: number) =>
+    status === 401 ||
+    status === 403 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504;
+
+  /** Groq sometimes returns HTTP 400 with rate_limit_exceeded / TPM in the JSON body (not 429). */
+  const isGroqTokenBudgetError = (status: number, errText: string) =>
+    status === 400 &&
+    /rate_limit_exceeded|tokens per minute|\bTPM\b|"type"\s*:\s*"tokens"/i.test(errText);
+
+  const errors: string[] = [];
   for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
+    let maxRetryWaitMs = 0;
 
-    if (response.status !== 429) return response;
+    for (let keyIndex = 0; keyIndex < configuredKeys.length; keyIndex++) {
+      const apiKey = configuredKeys[(attempt + keyIndex) % configuredKeys.length];
+      let usedJsonResponseFormat = needsStructuredJson;
+      let payload = buildGroqPayload(usedJsonResponseFormat);
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
 
-    const errText = await response.text();
-    const match = errText.match(/try again in ([\d.]+)s/i);
-    const waitMs = match ? Math.ceil(parseFloat(match[1]) * 1000) + 500 : 6000;
-    if (attempt < maxRetries - 1) {
-      await new Promise((r) => setTimeout(r, waitMs));
-    } else {
-      throw new Error(`Groq API error: ${errText}`);
+      if (response.ok) return response;
+
+      let terminalResponse = response;
+      let errText = await terminalResponse.text();
+      const isGroqJsonValidateFailed =
+        /json_validate_failed|failed to validate json/i.test(errText);
+      if (isGroqJsonValidateFailed && usedJsonResponseFormat) {
+        // Some models occasionally fail strict response_format JSON validation even when prompt asks for JSON.
+        // Retry once without response_format to let the model return raw text JSON.
+        usedJsonResponseFormat = false;
+        payload = buildGroqPayload(false);
+        const retryResponse = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (retryResponse.ok) return retryResponse;
+        terminalResponse = retryResponse;
+        errText = await retryResponse.text();
+      }
+
+      const failover =
+        shouldFailover(terminalResponse.status) ||
+        isGroqTokenBudgetError(terminalResponse.status, errText);
+      if (!failover) {
+        return new Response(errText, {
+          status: terminalResponse.status,
+          statusText: terminalResponse.statusText,
+          headers: { "Content-Type": terminalResponse.headers.get("Content-Type") ?? "application/json" },
+        });
+      }
+
+      errors.push(`[key ${((attempt + keyIndex) % configuredKeys.length) + 1}] ${terminalResponse.status}: ${errText}`);
+
+      if (terminalResponse.status === 429) {
+        const match = errText.match(/try again in ([\d.]+)s/i);
+        const waitMs = match ? Math.ceil(parseFloat(match[1]) * 1000) + 500 : 6000;
+        maxRetryWaitMs = Math.max(maxRetryWaitMs, waitMs);
+      }
+    }
+
+    if (attempt < maxRetries - 1 && maxRetryWaitMs > 0) {
+      await new Promise((r) => setTimeout(r, maxRetryWaitMs));
     }
   }
 
-  throw new Error("Groq API: max retries exceeded.");
+  throw new Error(
+    `Groq API: all configured keys failed after ${maxRetries} pass(es). ` +
+      `Set VITE_GROQ_API_KEYS with up to 5 comma-separated keys. ` +
+      `Last errors: ${errors.slice(-3).join(" | ")}`
+  );
 }
