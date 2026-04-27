@@ -31,7 +31,10 @@ function extractKeyPoints(sections: SummarySection[], max = 10): string[] {
   const seen = new Set<string>();
 
   const pushLine = (s: string) => {
-    const t = s.replace(/^[-•*\d.)\s]+/, '').trim();
+    // Strip bullet chars, then strip markdown stars/hashes
+    const t = s.replace(/^[-•*\d.)\s]+/, '')
+             .replace(/[*#_~]+/g, '') // Remove all common markdown symbols
+             .trim();
     if (t.length < 12 || seen.has(t)) return;
     seen.add(t);
     out.push(t);
@@ -78,7 +81,8 @@ function SectionBody({ content, compact, sectionTitle }: { content: string; comp
         rows.push({ key: '', value: line.replace(/^[-•*]\s*/, ''), isBullet: true });
       } else {
         const parts = line.split(':');
-        if (parts.length >= 2) {
+        // Only treat as KV if key is short (likely a label) and value exists
+        if (parts.length >= 2 && parts[0].length < 40) {
           rows.push({ key: parts[0].trim(), value: parts.slice(1).join(':').trim(), isBullet: false });
         } else {
           rows.push({ key: '', value: line, isBullet: false });
@@ -87,29 +91,30 @@ function SectionBody({ content, compact, sectionTitle }: { content: string; comp
     }
 
     return (
-      <div className="space-y-2">
-        {rows.map((row, idx) => (
-          <div key={`${row.key || idx}-${idx}`} className={cn(
-            "rounded-md border px-3 py-2.5",
-            row.isBullet
-              ? "border-accent/30 bg-accent/[0.06] flex items-start gap-2"
-              : "border-border/60 bg-muted/[0.18] flex flex-col gap-1"
-          )}>
-            {row.isBullet ? (
-              <>
-                <span className="mt-0.5 text-accent font-bold text-sm shrink-0">•</span>
-                <span className="text-sm leading-snug text-foreground">{row.value}</span>
-              </>
-            ) : row.key ? (
-              <>
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{row.key}</div>
-                <div className="text-sm font-medium leading-snug text-foreground">{row.value}</div>
-              </>
-            ) : (
-              <div className="text-sm font-medium leading-snug text-foreground">{row.value}</div>
-            )}
-          </div>
-        ))}
+      <div className="space-y-3">
+        {rows.map((row, idx) => {
+          if (row.isBullet) {
+            return (
+              <div key={idx} className="flex items-start gap-3 px-1">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent/60" />
+                <span className="text-[14px] leading-relaxed text-foreground/90">{row.value}</span>
+              </div>
+            );
+          }
+          if (row.key) {
+            return (
+              <div key={idx} className="group relative rounded-xl border border-border/40 bg-muted/5 p-3 transition-colors hover:bg-muted/10">
+                <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80">{row.key}</div>
+                <div className="text-[14px] font-medium leading-relaxed text-foreground">{row.value}</div>
+              </div>
+            );
+          }
+          return (
+            <div key={idx} className="text-[14px] leading-relaxed text-foreground/90 whitespace-pre-wrap px-1">
+              {row.value}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -186,54 +191,56 @@ function SectionBody({ content, compact, sectionTitle }: { content: string; comp
     );
   }
 
-  const lines = content.split(/\n/);
-  const blocks: ReactNode[] = [];
-  let listBuf: string[] = [];
-  let uid = 0;
-
-  const flush = () => {
-    if (!listBuf.length) return;
-    const id = uid++;
-    blocks.push(
-      <ul key={`ul-${id}`} className={cn('space-y-1.5', compact ? 'text-[13px]' : 'text-sm')}>
-        {listBuf.map((line, i) => {
-          const t = line.replace(/^[-•*]\s*/, '').replace(/^\d+[.)]\s*/, '');
-          return (
-            <li key={i} className="flex gap-2.5 text-foreground/90 leading-snug border-l-2 border-accent/35 pl-3">
-              <span className="min-w-0 flex-1">{t}</span>
-            </li>
-          );
-        })}
-      </ul>
-    );
-    listBuf = [];
+  const processMarkdown = (txt: string) => {
+    // 1. Handle bolding: **text** -> <strong>text</strong>
+    // Works across lines thanks to [\s\S]
+    let html = txt.replace(/\*\*([\s\S]*?)\*\*/g, '<strong class="font-bold text-foreground">$1</strong>');
+    
+    // 2. Handle simple line breaks: \n -> <br/>
+    html = html.replace(/\n/g, '<br/>');
+    
+    return { __html: html };
   };
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flush();
-      continue;
-    }
-    const isBullet = /^[-•*]\s/.test(trimmed) || /^\d+[.)]\s/.test(trimmed);
-    if (isBullet) listBuf.push(trimmed);
-    else {
-      flush();
+  // Split into blocks by double newlines (paragraphs)
+  const paragraphBlocks = content.split(/\n\n+/);
+  const blocks: ReactNode[] = [];
+  let uid = 0;
+
+  for (const block of paragraphBlocks) {
+    const rawLines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    if (rawLines.length === 0) continue;
+
+    const isList = rawLines.every(l => /^[-•*]\s/.test(l) || /^\d+[.)]\s/.test(l));
+
+    if (isList) {
       blocks.push(
-        <p
-          key={`p-${uid++}`}
+        <ul key={`ul-${uid++}`} className={cn('space-y-2', compact ? 'text-[13px]' : 'text-sm')}>
+          {rawLines.map((line, i) => {
+            const t = line.replace(/^[-•*]\s*/, '').replace(/^\d+[.)]\s*/, '');
+            return (
+              <li key={i} className="flex gap-3 text-foreground/90 leading-relaxed border-l-2 border-accent/25 pl-4">
+                <span className="min-w-0 flex-1" dangerouslySetInnerHTML={processMarkdown(t)} />
+              </li>
+            );
+          })}
+        </ul>
+      );
+    } else {
+      blocks.push(
+        <div 
+          key={`p-${uid++}`} 
           className={cn(
-            'leading-relaxed text-foreground/90 whitespace-pre-wrap',
-            compact ? 'text-[13px]' : 'text-sm',
+            'leading-relaxed text-foreground/90', 
+            compact ? 'text-[13px]' : 'text-sm'
           )}
-        >
-          {trimmed}
-        </p>
+          dangerouslySetInnerHTML={processMarkdown(block.trim())}
+        />
       );
     }
   }
-  flush();
-  return <div className="space-y-3">{blocks}</div>;
+
+  return <div className="space-y-6">{blocks}</div>;
 }
 
 interface TenderAuditReportViewProps {
@@ -307,7 +314,7 @@ export function TenderAuditReportView({
         )}
       </div>
 
-      <div className="space-y-0">
+      <div className="space-y-8 px-2 py-4">
         {sections.map((sec, idx) => {
           const isDates =
             /key\s*date|date|schedule|timeline/i.test(sec.title) ||
@@ -315,28 +322,20 @@ export function TenderAuditReportView({
             /\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(sec.content);
 
           return (
-            <div key={`${sec.title}-${idx}`} className={idx > 0 ? 'mt-4 border-t border-border/45 pt-4' : ''}>
-            <section
-              className={cn(
-                'overflow-hidden rounded-xl border border-border/55 bg-card/80 shadow-sm',
-                'ring-1 ring-black/[0.03] dark:ring-white/[0.04]',
-              )}
-            >
-              <div className="flex items-stretch gap-0 border-b border-border/50 bg-muted/30">
-                <div className="flex w-11 shrink-0 items-center justify-center bg-primary/90 font-mono text-xs font-bold text-primary-foreground sm:w-12">
-                  {String(idx + 1).padStart(2, '0')}
-                </div>
-                <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 sm:px-4">
-                  {isDates && <Calendar className="h-4 w-4 shrink-0 text-info" />}
-                  <h3 className="font-display text-sm font-bold leading-tight text-foreground sm:text-base">
-                    {sec.title}
-                  </h3>
-                </div>
+            <div key={`${sec.title}-${idx}`} className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+              <div className="mb-4 flex items-center gap-3 border-b border-border/40 pb-2">
+                {isDates ? (
+                  <Calendar className="h-5 w-5 text-blue-600" />
+                ) : (
+                  <div className="h-2 w-2 rounded-full bg-primary/60" />
+                )}
+                <h3 className="font-display text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                  {sec.title}
+                </h3>
               </div>
-              <div className="px-4 py-4 sm:px-5">
-                <SectionBody content={sec.content} compact={sec.content.length > 1200} sectionTitle={sec.title} />
+              <div className="pl-0 sm:pl-5">
+                <SectionBody content={sec.content} compact={sec.content.length > 2000} sectionTitle={sec.title} />
               </div>
-            </section>
             </div>
           );
         })}

@@ -1158,64 +1158,23 @@ export async function summarizeDocument(
                 text.slice(-limitTail);
   }
 
-  const prompt = `You are a senior Indian government procurement analyst. Analyze the following tender document and produce a comprehensive, structured "Tender Anatomy Audit Report". Extract EVERY detail — do not summarize briefly, extract deeply.
+  const prompt = `You are a professional document analyst. Analyze the following tender document and provide a high-quality summary report.
 
 Document: "${fileName}"
 
 TEXT:
 ${truncated}
 
-Provide a JSON object with "sections" array. Each section has "title" (string) and "content" (string, use \\n for line breaks, use bullet • prefix for lists).
-You MUST include ALL of the following sections. If information for a section is not found, state "Not specified in document".
+Provide a JSON object with a "sections" array. Each section has a "title" and "content".
+Dynamically create 4-6 broad sections that flow naturally (like ChatGPT). You MUST include a "Synopsis of the Tender" and "Eligibility Criteria".
 
-REQUIRED SECTIONS (in this order):
+Formatting Rules:
+- Use emojis (📅, 💰, ✅, 🛠️) and bold keys.
+- **CRITICAL**: Keep labels and their values on the same line (e.g., "**Tender ID:** 2026_ABC"). Do NOT put the value on a new line.
+- Use clear bullet points for lists.
 
-1. "Tender Synopsis" — Full structured synopsis with ALL of these fields (one per line, format "LABEL: value"):
-   TENDER NAME, DEPARTMENT, MINISTRY / AUTHORITY, REFERENCE NUMBER, TENDER TYPE (Open/Limited/Single), MODE (Online/Offline/e-Procurement), PROJECT TITLE, ISSUE DATE, EMD VALUE, TENDER FEE, ESTIMATED VALUE, COMPLETION PERIOD / DELIVERY TIMELINE, EVALUATION METHOD (L1/QCBS/etc), BID STRUCTURE (Technical+Financial/Single/etc), WEBSITE, OFFICIAL CONTACT
-
-2. "Key Dates" — ALL dates found, format "Event — Date/Time" per line. Include: published date, document sale start/end, pre-bid meeting, bid submission deadline, technical bid opening, financial bid opening, any other dates.
-
-3. "Scope of Work" — Detailed deliverables, quantities, locations, warranty terms, support obligations. Be comprehensive — list every item/service required.
-
-4. "Technical Specifications" — Hardware/software specs, standards, quality requirements, make/model requirements, certifications required for products. List each spec as a bullet point.
-
-5. "Eligibility — Bidder Requirements" — ALL bidder eligibility criteria found. Structure as:
-   LEGAL ENTITY: (type of entity required, years of existence)
-   REGISTRATIONS: (GST, PAN, MSME, etc.)
-   TURNOVER: (minimum turnover, which financial years)
-   NET WORTH: (requirement if any)
-   EXPERIENCE: (past project value, type of work, number of projects)
-   TAX COMPLIANCE: (ITR, GST returns, which years)
-   UNDERTAKINGS: (blacklisting declarations, product conditions)
-   OTHER: (any additional bidder requirements)
-
-6. "Eligibility — OEM / Manufacturer Requirements" — If the tender requires OEM participation or authorization:
-   MANUFACTURING CAPABILITY: (volume, capacity)
-   CERTIFICATIONS: (ISO, BIS, etc. with specific standard numbers)
-   FACTORY LICENSE: (requirements)
-   NON-BLACKLISTING: (declaration requirements)
-   LOCAL SUPPORT: (spare parts, warehousing, service centers)
-   AUTHORIZATION: (MAF/dealer authorization requirements)
-   If no OEM requirements found, state "No separate OEM eligibility specified".
-
-7. "Eligibility — Financial Requirements" — Detailed financial criteria:
-   List each financial requirement as a bullet with exact amounts, periods, and thresholds.
-
-8. "Eligibility — Technical & Experience" — Experience and technical capability requirements:
-   List each requirement as a bullet with exact values (years, project values, quantities).
-
-9. "Financials & Fees" — All financial details: EMD amount, tender fee, processing fee, performance security (% or amount), any other deposits or fees.
-
-10. "Strategic Observations" — 3-5 key strategic insights for a bidder, e.g.:
-    - Entry barriers (high EMD, strict experience)
-    - Dependencies (OEM tie-ups, local presence)
-    - Critical differentiators
-    - Timeline risks
-    - Pricing strategy implications (L1 vs QCBS)
-
-Respond with ONLY the JSON object. No markdown fences, no commentary.
-Example format:
-{"sections":[{"title":"Tender Synopsis","content":"TENDER NAME: ...\\nDEPARTMENT: ..."},{"title":"Key Dates","content":"..."}]}`;
+Respond with ONLY the JSON object.
+Format: {"sections":[{"title":"...","content":"..."}]}`;
 
 
     const summarizeMaxTok = (() => {
@@ -1513,58 +1472,32 @@ Equipment Available: ${company.equipment_available ? "Yes" : "No"}
     ? companyDocsRaw.slice(0, 8000) + "\n[Company docs truncated]"
     : companyDocsRaw;
 
-  const prompt = `You are a senior government procurement specialist in India with deep expertise in tender eligibility analysis. Analyze whether the following company is eligible to bid for this tender.
-
-TENDER${tenderTitle ? ` (${tenderTitle})` : ""} DOCUMENTS SUMMARY:
+  const prompt = `You are an expert procurement specialist. Perform an eligibility audit between this Tender Document and the Company Profile.
+  
+TENDER DOCUMENT:
 ${tenderBlock}
 
 COMPANY PROFILE:
 ${companyBlock}${companyDocsBlock}
 
-INSTRUCTIONS:
-Extract EVERY eligibility criterion from the tender documents. Be exhaustive — check for ALL of the following categories:
+Analyze the document and extract whatever eligibility criteria are mentioned. Compare them against the company profile.
+Be dynamic and thorough—if the document asks for something specific, check it.
 
-A. BIDDER ELIGIBILITY:
-   - Legal Entity (company type, years of existence)
-   - Registrations (GST, PAN, valid registration certificate)
-   - Turnover (minimum amount, which financial years, average vs individual)
-   - Net Worth (positive net worth requirements, which years)
-   - Experience (minimum project value executed, type of work — IT/ICT/construction/etc., number of similar projects)
-   - Tax Compliance (ITR filing, GST returns — GSTR-9/3B, which years)
-   - OEM Authorization (MAF — Manufacturer Authorization Form)
-   - Blacklisting declarations
-   - Product conditions (new products, not refurbished)
-   - Support availability (years of post-warranty support)
-   - EMD (Earnest Money Deposit amount)
-   - Tender Fee / Processing Fee
-
-B. OEM / MANUFACTURER ELIGIBILITY (if applicable):
-   - Manufacturing capability (units supplied in X years)
-   - Certifications (ISO 9001, ISO 45001/OHSAS, ISO/IEC 20000-1, BIS, etc. — include exact standard numbers)
-   - Factory license
-   - Non-blacklisting declaration
-   - Local support infrastructure (warehousing, spare parts in state)
-   - Spare parts commitment (years)
-
-C. TECHNICAL REQUIREMENTS:
-   - Specific product specifications
-   - Software requirements (MDM, ERP, etc.)
-   - Delivery timeline
-   - Warranty period
-
-IMPORTANT: If a company profile field says "check company documents", look in the COMPANY SUPPORTING DOCUMENTS section for that information. If found there, mark it as present and note the source.
-
-Respond with ONLY a valid JSON object. No markdown code blocks, no explanation.
+Respond with ONLY a JSON object.
 Format:
-{"verdict":"eligible|partial|not-eligible|unknown","summary":"2-3 sentence assessment covering key gaps and strengths","checks":[{"criterion":"Name","required":"Exact requirement from tender","yours":"Company value or status","pass":true,"note":"Brief explanation with evidence"}]}
-
-Rules:
-- Extract 10-20+ criteria if present — be thorough, not minimal.
-- For the "pass" field: output boolean true/false, or the string "unknown" (with quotes) if threshold is ambiguous.
-- Use exact amounts and thresholds from the tender (e.g. "Min Rs.25 Crore avg turnover for FY 2022-25").
-- Include EMD, tender fee, performance security as separate criteria.
-- Only set pass to false if there is a clear mismatch or a required document/credential is missing.
-- verdict: "eligible" if all pass, "partial" if some pass/unknown, "not-eligible" if critical failures, "unknown" if no criteria found.`;
+{
+  "verdict": "eligible|partial|not-eligible|unknown",
+  "summary": "assessment summary",
+  "checks": [
+    {
+      "criterion": "Requirement name",
+      "required": "Value from tender",
+      "yours": "Value from profile",
+      "pass": true|false|"unknown",
+      "note": "explanation"
+    }
+  ]
+}`;
 
   const tElig = typeof performance !== "undefined" ? performance.now() : 0;
   console.info(`[TenderPerf] eligibility:promptSize=${prompt.length} chars (summariesBlock≈${summariesBlock.length}, raw≈${rawBlock.length})`);

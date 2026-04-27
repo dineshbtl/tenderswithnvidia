@@ -83,10 +83,44 @@ const fmtMoneyDisplay = (v: string) => {
   return v;
 };
 
-const fmtDate = (d: string) =>
-  d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" }) : "—";
+function parseRobustDate(d: string): Date | null {
+  if (!d || !d.trim()) return null;
+  const raw = d.trim();
+  const direct = new Date(raw);
+  if (!Number.isNaN(direct.getTime())) return direct;
+  
+  // Handle DD.MM.YYYY or DD/MM/YYYY
+  const match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
+  if (match) {
+    const day = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    let year = Number(match[3]);
+    if (year < 100) year += 2000;
+    const parsed = new Date(year, month, day);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return null;
+}
 
-const isOverdue = (d: string) => d && new Date(d) < new Date();
+const toInputDate = (d: string) => {
+  const parsed = parseRobustDate(d);
+  if (!parsed) return "";
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const dd = String(parsed.getDate()).padStart(2, "0");
+  return `${y}-${m}-${dd}`;
+};
+
+const fmtDate = (d: string) => {
+  const parsed = parseRobustDate(d);
+  if (!parsed) return d || "—";
+  return parsed.toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
+};
+
+const isOverdue = (d: string) => {
+  const parsed = parseRobustDate(d);
+  return parsed && parsed < new Date();
+};
 
 /** Load saved row + summary from Supabase when we skip Groq because the tender is already in the library. */
 async function loadExistingTenderRowForImport(
@@ -619,7 +653,11 @@ const ImportTender: React.FC = () => {
           const truncatedCombined = combinedText.slice(0, 90000);
           const pkgLabel = mainFiles[0]?.name || "Tender Package";
           analysisTextRef.current = { truncatedCombined, pkgLabel };
-          setFields(loaded.fields);
+          setFields({
+            ...loaded.fields,
+            published_date: toInputDate(loaded.fields.published_date),
+            bid_end_date: toInputDate(loaded.fields.bid_end_date),
+          });
           setSummaryData(loaded.summary);
           setEligibilityData(loaded.eligibility);
           setEligibilityLoadedFromDbAt(loaded.eligibility ? loaded.eligibilitySavedAt : null);
@@ -671,7 +709,11 @@ const ImportTender: React.FC = () => {
         extractTenderFields(truncatedForFields),
         summarizeDocument(truncatedCombined, pkgLabel),
       ]);
-      setFields(fieldsResult);
+      setFields({
+        ...fieldsResult,
+        published_date: toInputDate(fieldsResult.published_date),
+        bid_end_date: toInputDate(fieldsResult.bid_end_date),
+      });
       setSummaryData(summary);
 
       const ds: Record<string, { sections: SummarySection[] }> = {};
